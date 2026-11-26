@@ -840,7 +840,7 @@ impl HippoServer {
             "🦛 Apply {} change{} to your memory?\n{}\nTo see more first: decline and ask.",
             changes.len(),
             if changes.len() == 1 { "" } else { "s" },
-            crate::change::tally(&lines)
+            crate::change::summary(&lines)
         );
         let agent = crate::safety::agent_name().unwrap_or_else(|| "agent".into());
         let (t, shown) = (std::time::Instant::now(), message.clone());
@@ -949,13 +949,13 @@ impl HippoServer {
         let mut message = "🦛 Decide these changes to your memory?".to_string();
         let here = &yes[..yes.len() - others.len()];
         if !here.is_empty() {
-            message += &format!("\nApply {}: {}", here.len(), crate::change::tally(&lines(here)));
+            message += &format!("\nApply {}: {}", here.len(), crate::change::summary(&lines(here)));
         }
         if !others.is_empty() {
             message += &others_line;
         }
         if !no.is_empty() {
-            message += &format!("\nUndo {} (back to what you last approved): {}", no.len(), crate::change::tally(&lines(&no)));
+            message += &format!("\nUndo {} (back to what you last approved): {}", no.len(), crate::change::summary(&lines(&no)));
         }
         message += "\nTo see more first: decline and ask.";
         let (t, shown) = (std::time::Instant::now(), message.clone());

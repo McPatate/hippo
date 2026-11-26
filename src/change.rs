@@ -144,19 +144,11 @@ pub fn describe(vault: &Vault, ops: &[Op], pending: bool) -> Vec<String> {
 /// `describe` lines counted by kind, e.g. "10 renames · 9 deletions (kept in history)": short
 /// enough for a dialog, which shows only its first lines.
 pub fn tally(lines: &[String]) -> String {
-    let kind = |l: &String| match l.chars().next() {
-        Some('→') => "rename",
-        Some('◎') => "rescope",
-        Some('✗') => "deletion",
-        Some('+') => "new",
-        _ if l.contains("(seen ") => "rescope",
-        _ => "edit",
-    };
     let mut out = vec![];
-    for k in ["rename", "rescope", "edit", "new", "deletion"] {
+    for k in KINDS {
         match lines.iter().filter(|l| kind(l) == k).count() {
             0 => {}
-            n => out.push(format!("{n} {}{}", if k == "new" { "new" } else { k }, if n > 1 && k != "new" { "s" } else { "" })),
+            n => out.push(counted(k, n)),
         }
     }
     let mut t = out.join(" · ");
@@ -164,6 +156,55 @@ pub fn tally(lines: &[String]) -> String {
         t += " (kept in history)";
     }
     t
+}
+
+/// [`tally`] naming the memories, up to [`NAMED`] per kind, on one line: a dialog shows few
+/// lines, but wide ones.
+pub fn summary(lines: &[String]) -> String {
+    let mut out = vec![];
+    for k in KINDS {
+        let of: Vec<String> = lines.iter().filter(|l| kind(l) == k).map(|l| subject(l)).collect();
+        if of.is_empty() {
+            continue;
+        }
+        let mut t = format!("{}{}: {}", counted(k, of.len()), if k == "deletion" { " (kept in history)" } else { "" }, of[..of.len().min(NAMED)].join(", "));
+        if of.len() > NAMED {
+            t += &format!(", +{}", of.len() - NAMED);
+        }
+        out.push(t);
+    }
+    out.join(" · ")
+}
+
+const KINDS: [&str; 5] = ["rename", "rescope", "edit", "new", "deletion"];
+const NAMED: usize = 3;
+
+fn kind(line: &str) -> &'static str {
+    match line.chars().next() {
+        Some('→') => "rename",
+        Some('◎') => "rescope",
+        Some('✗') => "deletion",
+        Some('+') => "new",
+        _ if line.contains("(seen ") => "rescope",
+        _ => "edit",
+    }
+}
+
+fn counted(kind: &str, n: usize) -> String {
+    format!("{n} {kind}{}", if n > 1 && kind != "new" { "s" } else { "" })
+}
+
+/// The memory a [`describe`] line is about, with where it goes for a rename or a rescope.
+fn subject(line: &str) -> String {
+    let rest = line.split_once(' ').map_or(line, |(_, r)| r);
+    match line.chars().next() {
+        Some('→') => rest.trim_start_matches("rename ").split(" (").next().unwrap_or_default().to_string(),
+        Some('◎') => match rest.split_once(": seen ") {
+            Some((name, seen)) => format!("{name} → {}", seen.rsplit(" → ").next().unwrap_or_default()),
+            None => rest.to_string(),
+        },
+        _ => rest.split_whitespace().nth(1).unwrap_or_default().to_string(),
+    }
 }
 
 impl Vault {
@@ -484,5 +525,28 @@ impl Pending {
             }
         }
         ops
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn summary_names_memories_and_caps_each_kind() {
+        let lines: Vec<String> = [
+            "→ rename project-hippo → hippo-overview (edited below)",
+            "✎ edit hippo-overview (content)",
+            "◎ bperf-project: seen everywhere → bperf",
+            "+ new a [feedback], seen everywhere",
+            "+ new b [note], seen hippo",
+            "+ new c [note], seen hippo",
+            "+ new d [note], seen hippo",
+            "✗ delete atomic-prs (its content is in pr-style)",
+        ]
+        .map(String::from)
+        .to_vec();
+        assert_eq!(
+            super::summary(&lines),
+            "1 rename: project-hippo → hippo-overview · 1 rescope: bperf-project → bperf · 1 edit: hippo-overview · 4 new: a, b, c, +1 · 1 deletion (kept in history): atomic-prs"
+        );
     }
 }
