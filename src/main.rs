@@ -151,7 +151,7 @@ enum Cmd {
         #[arg(long, hide = true, env = "HIPPO_PIXEL", value_parser = clap::builder::BoolishValueParser::new())]
         pixel: bool,
     },
-    /// Memory index for an agent's new or compacted session (Claude Code `SessionStart` hook)
+    /// Memory index for an agent's new or compacted session
     Context {
         /// First collect what Claude Code's auto memory wrote since (as drafts to review)
         #[arg(long)]
@@ -177,7 +177,7 @@ enum Cmd {
     },
     /// Update hippo to the latest release (prebuilt binary)
     Update,
-    /// Run the MCP server on stdio (Claude, ChatGPT desktop, Cursor…)
+    /// Run the MCP server on stdio (Claude Code, pi, ChatGPT desktop, Cursor…)
     Mcp,
     /// Show backup storage usage (pruning: human-only, not implemented yet)
     Compact {
@@ -197,6 +197,8 @@ enum Harness {
         #[arg(long)]
         pixel: bool,
     },
+    /// pi (MCP + AGENTS.md + session/compaction context extension + footer + skill)
+    Pi,
 }
 
 #[derive(Subcommand)]
@@ -599,6 +601,17 @@ async fn cmd_init(out: &Out, cli: &Cli, path: Option<PathBuf>, remote: Option<St
             connected = Some(r);
         }
     }
+    let mut pi_connected = hippo::connect::pi::mcp_connected();
+    if hippo::connect::pi::available() {
+        if pi_connected {
+            out.say(format!("  {} pi already connected", green("✓")));
+        } else if (interactive || yes) && ask("Connect pi? (memory tools, instructions, session context, footer)")? {
+            let r = hippo::connect::pi::connect()?;
+            out.say(format!("  {} pi connected: MCP {} · instructions {} · context {}", green("✓"), r.mcp, r.instructions, r.session_start));
+            pi_connected = true;
+        }
+    }
+    let any_connected = connected.is_some() || hippo::connect::mcp_connected() || pi_connected;
     let mut imported = None;
     let from = hippo::import::default_claude_dir();
     if from.is_dir() {
@@ -618,14 +631,15 @@ async fn cmd_init(out: &Out, cli: &Cli, path: Option<PathBuf>, remote: Option<St
         json!({
             "vault": path, "outcome": outcome, "key": kp, "key_created": key_created,
             "remote": vault.config.remote.as_ref().map(|r| r.display()), "first_backup": first_backup,
-            "claude": connected, "imported": imported.as_ref().map(|r| json!({"new": r.new, "updated": r.updated})),
+            "claude": connected, "pi": pi_connected,
+            "imported": imported.as_ref().map(|r| json!({"new": r.new, "updated": r.updated})),
         }),
         || {
             let s = backup::status(&vault).map(|s| ui::status_text(&vault, &s, ui::color())).unwrap_or_default();
-            let next = if connected.is_some() || hippo::connect::mcp_connected() {
-                "Restart Claude Code to load hippo, then ask it to remember something."
+            let next = if any_connected {
+                "Restart the connected agent to load hippo, then ask it to remember something."
             } else {
-                "Connect an agent: `hippo connect claude`"
+                "Connect an agent: `hippo connect claude` or `hippo connect pi`"
             };
             // Fresh keys get the full warning above; otherwise a short nudge, every time.
             let nudge = if key_created {
@@ -654,6 +668,20 @@ async fn login(out: &Out, device: bool) -> Result<String> {
 fn remote_for(v: &Vault) -> Result<(Key, Remote, RemoteConfig)> {
     let rc = v.config.remote.clone().context("backups are not configured\n  → `hippo remote set <username>/hippo`")?;
     Ok((Key::load(&config::key_path())?, Remote::open(&rc)?, rc))
+}
+
+fn portable_connected(name: &str, r: &hippo::connect::HarnessReport) -> String {
+    format!(
+        "{} {name} connected\n  MCP          {}\n  instructions {}\n  context      {}\n  skill        {}\n  → Restart {name} (or reload its configuration) to load hippo. Undo anytime: `hippo disconnect {name}`",
+        green("✓"), r.mcp, r.instructions, r.session_start, r.skill
+    )
+}
+
+fn portable_disconnected(name: &str, r: &hippo::connect::HarnessReport) -> String {
+    format!(
+        "{} {name} disconnected\n  MCP          {}\n  instructions {}\n  context      {}\n  skill        {}\n  Your vault and backups are untouched.",
+        green("✓"), r.mcp, r.instructions, r.session_start, r.skill
+    )
 }
 
 async fn run(cli: &Cli, out: &Out) -> Result<()> {
@@ -765,7 +793,8 @@ async fn run(cli: &Cli, out: &Out) -> Result<()> {
             hippo::log::record(&v.root, "context", d);
             print!("{idx}");
             if pending > 0 {
-                println!("🦛 {pending} change(s) to the memory wait for the user's decision: suggest `/hippo review` when it fits.");
+                let review = if hook["harness"] == "pi" { "/skill:hippo review" } else { "/hippo review" };
+                println!("🦛 {pending} change(s) to the memory wait for the user's decision: suggest `{review}` when it fits.");
             }
             Ok(())
         }
@@ -787,6 +816,16 @@ async fn run(cli: &Cli, out: &Out) -> Result<()> {
                     green("✓"), r.mcp, r.instructions, r.statusline, r.file_access, r.session_start, r.skill
                 )
             });
+            Ok(())
+        }
+        Cmd::Connect { harness: Harness::Pi } => {
+            let r = hippo::connect::pi::connect()?;
+            out.done(json!(r), || portable_connected("pi", &r));
+            Ok(())
+        }
+        Cmd::Disconnect { harness: Harness::Pi } => {
+            let r = hippo::connect::pi::disconnect()?;
+            out.done(json!(r), || portable_disconnected("pi", &r));
             Ok(())
         }
         Cmd::Buddy { name, color } => {

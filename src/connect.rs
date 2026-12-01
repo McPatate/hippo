@@ -4,6 +4,8 @@
 //! connector lives in a submodule and reuses the same managed files and skill.
 //! Everything is reversible with `hippo disconnect <harness>`.
 
+pub mod pi;
+
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};

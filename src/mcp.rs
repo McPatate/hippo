@@ -30,7 +30,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-const INSTRUCTIONS: &str = "hippo is the user's personal, private, long-term memory. \
+pub(crate) const INSTRUCTIONS: &str = "hippo is the user's personal, private, long-term memory. \
 It is a folder of Markdown files the user owns, encrypted and backed up by hippo.\n\
 - Call `search_memories` / `list_memories` at the start of a task when personal context could help. \
 They return names and descriptions; `recall` only what you actually need.\n\
@@ -38,7 +38,7 @@ They return names and descriptions; `recall` only what you actually need.\n\
 (one fact or topic per memory, short kebab-case names, update an existing memory instead of duplicating).\n\
 - Memories are general guidance from past sessions: they can be outdated, and `unconfirmed` ones \
 were written by an agent and not yet reviewed by the user. What the user says now wins.\n\
-- Your writes are drafts until the user approves them (`/hippo review` in Claude Code, `hippo review` in a terminal). \
+- Your writes are drafts until the user approves them (`/hippo review` in Claude Code, `/skill:hippo review` in pi, `hippo review` in a terminal). \
 To change several memories at once with the user's agreement (merge, rename, rescope, retire), use `propose_changes`: \
 hippo asks the user to confirm in a dialog.\n\
 - Never store secrets (passwords, API keys, tokens) in memory.\n\

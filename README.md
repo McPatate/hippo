@@ -4,7 +4,8 @@ Your AI memory as plain files you own, encrypted locally and backed up to a Hugg
 
 ```sh
 curl -fsSL hf.co/buckets/mcpotato/hippo-releases/resolve/install.sh | sh
-hippo init    # vault + key + private HF bucket + verified backup, connects Claude Code, imports its memories
+hippo init    # vault + key + private HF bucket + verified backup, connects installed agents,
+              # and imports Claude Code memories
 ```
 Prebuilt for macOS/Linux; `hippo update` upgrades. From source: `cargo install --git https://github.com/McPatate/hippo`.
 On a new machine, `hippo init` finds your vault in the bucket and restores it (put your key at `~/.hippo/key.txt` first).
@@ -42,6 +43,7 @@ There are plenty of memory tools for AI agents. hippo is built around one promis
 | `hippo login [--device]` | sign in with Hugging Face (only if `hf auth login` isn't set up) |
 | `hippo key` | where your key is and how to keep it safe |
 | `hippo connect claude [--pixel]` · `hippo disconnect claude` | MCP + memory instructions + status line (wraps yours) + a `/hippo` skill: `/hippo review` goes through pending changes and tidies your memory with you, decided in Claude Code; fully reversible |
+| `hippo connect pi` · `hippo disconnect pi` | User-scope MCP + `AGENTS.md` + memory index on startup/compaction + footer + `/skill:hippo review`; fully reversible |
 | `hippo import claude-code [--dry-run]` | import Claude Code memories (re-runnable, read-only on the source) |
 | `hippo statusline [--wrap '<cmd>']` | `🦛 remembered prefers-rust 3s ago · ✓ backed up #12 · 73 memories` |
 | `hippo buddy [--name …] [--color …]` | meet your hippo (the `--pixel` status line) |
