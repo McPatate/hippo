@@ -1,30 +1,37 @@
-//! Wire hippo into an agent harness (and back out). Claude Code for now:
-//! - MCP server registered at **user** scope (every project), via the `claude` CLI;
-//! - a delimited memory-instructions block in `~/.claude/CLAUDE.md`;
-//! - a `SessionStart` hook that hands the agent its memory index (also after a compaction);
-//! - optionally the status line, wrapping any existing one (restored on disconnect);
-//! - a `/hippo` user skill (`/hippo review`).
+//! Wire hippo into an agent harness (and back out).
 //!
-//! Everything is reversible with `hippo disconnect claude`.
+//! Claude Code gets MCP, instructions, session hooks, a status line and a skill. The pi
+//! connector lives in a submodule and reuses the same managed files and skill.
+//! Everything is reversible with `hippo disconnect <harness>`.
 
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
-const START: &str = "<!-- hippo:start (managed by `hippo connect claude`; `hippo disconnect claude` removes it) -->";
+fn start_marker(harness: &str) -> String {
+    format!("<!-- hippo:start (managed by `hippo connect {harness}`; `hippo disconnect {harness}` removes it) -->")
+}
 const END: &str = "<!-- hippo:end -->";
-const BLOCK: &str = "# Memory
+/// The managed instructions: the same for every harness, but for what only one of them has.
+pub(crate) fn instructions(harness: &str) -> String {
+    let (auto_memory, review) = match harness {
+        "claude" => ("- Your own auto memory is collected into hippo at each session start (as drafts the user reviews), so other agents and machines get it too.\n", "/hippo review"),
+        _ => ("", "/skill:hippo review"),
+    };
+    format!(
+        "# Memory
 
 Use the **hippo** MCP server as long-term memory (the user's own encrypted, portable vault):
 - Each session starts with an index of the memories for this project: `recall` what is relevant to the task, `search_memories` for anything else.
 - Save durable facts, preferences and feedback with `remember` (one topic per memory, short kebab-case names; update instead of duplicating).
 - Work in flight the next session should pick up (state, next steps): `handoff` with a short topic; it replaces the last handoff on that topic. Don't `remember` work state, and no dates in names.
 - Write what stays true. Avoid facts that expire by nature ('on Tuesday we did X', 'the PR is in review'): when time matters, give an absolute date.
-- Your own auto memory is collected into hippo at each session start (as drafts the user reviews), so other agents and machines get it too.
-- Memories are general guidance from past sessions and can be outdated; what the user says now wins. Your writes are drafts until the user approves them (`/hippo review`, or `hippo review` in a terminal).
+{auto_memory}- Memories are general guidance from past sessions and can be outdated; what the user says now wins. Your writes are drafts until the user approves them (`{review}`, or `hippo review` in a terminal).
 - Never store secrets in memory.
-- After saving, updating or forgetting a memory, mention it in one short line (e.g. `🦛 remembered prefers-rust`).";
+- After saving, updating or forgetting a memory, mention it in one short line (e.g. `🦛 remembered prefers-rust`)."
+    )
+}
 /// What an early hippo version wrote to CLAUDE.md without markers.
 const LEGACY_PREFIX: &str = "# Memory\n\nUse the **hippo** MCP server as long-term memory";
 
@@ -36,10 +43,14 @@ fn claude_dir() -> PathBuf {
 }
 
 pub fn claude_available() -> bool {
-    Command::new("claude").arg("--version").output().is_ok_and(|o| o.status.success())
+    command_available("claude")
 }
 
-fn exe() -> String {
+pub(crate) fn command_available(command: &str) -> bool {
+    Command::new(command).arg("--version").output().is_ok_and(|o| o.status.success())
+}
+
+pub(crate) fn exe() -> String {
     std::env::current_exe()
         .ok()
         .and_then(|p| p.canonicalize().ok())
@@ -49,6 +60,14 @@ fn exe() -> String {
 
 fn sh_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', r"'\''"))
+}
+
+#[derive(Debug, Default, serde::Serialize)]
+pub struct HarnessReport {
+    pub mcp: String,
+    pub instructions: String,
+    pub session_start: String,
+    pub skill: String,
 }
 
 #[derive(Debug, Default, serde::Serialize)]
@@ -103,13 +122,17 @@ fn disconnect_mcp() -> String {
 }
 
 fn write_instructions() -> Result<String> {
-    let path = claude_dir().join("CLAUDE.md");
-    let current = std::fs::read_to_string(&path).unwrap_or_default();
-    let block = format!("{START}\n{BLOCK}\n{END}");
-    let (next, what) = if let (Some(s), Some(e)) = (current.find(START), current.find(END)) {
+    write_instruction_block(&claude_dir().join("CLAUDE.md"), "claude", &instructions("claude"), true)
+}
+
+pub(crate) fn write_instruction_block(path: &Path, harness: &str, instructions: &str, migrate_legacy: bool) -> Result<String> {
+    let current = std::fs::read_to_string(path).unwrap_or_default();
+    let start = start_marker(harness);
+    let block = format!("{start}\n{instructions}\n{END}");
+    let (next, what) = if let (Some(s), Some(e)) = (current.find(&start), current.find(END)) {
         let next = format!("{}{block}{}", &current[..s], &current[e + END.len()..]);
         (next, if current[s..e + END.len()] == block { "already present" } else { "updated" })
-    } else if current.starts_with(LEGACY_PREFIX) {
+    } else if migrate_legacy && current.starts_with(LEGACY_PREFIX) {
         // Replace the unmarked block an earlier version wrote (it was the whole file).
         (format!("{block}\n"), "migrated to a managed block")
     } else if current.trim().is_empty() {
@@ -118,27 +141,33 @@ fn write_instructions() -> Result<String> {
         (format!("{}\n\n{block}\n", current.trim_end()), "added")
     };
     if next != current {
-        crate::util::atomic_write(&path, next.as_bytes())?;
+        crate::util::atomic_write(path, next.as_bytes())?;
     }
-    Ok(format!("{what} in ~/.claude/CLAUDE.md"))
+    Ok(format!("{what} in {}", crate::util::pretty_path(path)))
 }
 
 fn remove_instructions() -> Result<String> {
-    let path = claude_dir().join("CLAUDE.md");
-    let current = std::fs::read_to_string(&path).unwrap_or_default();
-    let next = if let (Some(s), Some(e)) = (current.find(START), current.find(END)) {
+    remove_instruction_block(&claude_dir().join("CLAUDE.md"), "claude", true)
+}
+
+pub(crate) fn remove_instruction_block(path: &Path, harness: &str, remove_legacy: bool) -> Result<String> {
+    let current = std::fs::read_to_string(path).unwrap_or_default();
+    let start = start_marker(harness);
+    let next = if let (Some(s), Some(e)) = (current.find(&start), current.find(END)) {
         format!("{}{}", current[..s].trim_end(), &current[e + END.len()..]).trim().to_string()
-    } else if current.starts_with(LEGACY_PREFIX) {
+    } else if remove_legacy && current.starts_with(LEGACY_PREFIX) {
         String::new()
     } else {
         return Ok("not present".into());
     };
     if next.is_empty() {
-        std::fs::remove_file(&path)?;
+        if path.exists() {
+            std::fs::remove_file(path)?;
+        }
     } else {
-        crate::util::atomic_write(&path, format!("{next}\n").as_bytes())?;
+        crate::util::atomic_write(path, format!("{next}\n").as_bytes())?;
     }
-    Ok("removed from ~/.claude/CLAUDE.md".into())
+    Ok(format!("removed from {}", crate::util::pretty_path(path)))
 }
 
 fn settings_path() -> PathBuf {
@@ -210,7 +239,7 @@ fn disconnect_session_start() -> Result<String> {
     Ok("removed".into())
 }
 
-const SKILL: &str = include_str!("skill.md");
+pub(crate) const SKILL: &str = include_str!("skill.md");
 
 fn skill_path() -> PathBuf {
     claude_dir().join("skills/hippo/SKILL.md")
@@ -221,27 +250,57 @@ fn is_our_skill(text: &str) -> bool {
     text.lines().any(|l| l == "name: hippo") && text.lines().any(|l| l == "argument-hint: review")
 }
 
-/// Install the `/hippo` user skill, never over someone else's.
+/// Install a hippo user skill, never over someone else's.
 fn connect_skill() -> Result<String> {
-    let path = skill_path();
-    let what = match std::fs::read_to_string(&path) {
-        Ok(t) if t == SKILL => return Ok("already set".into()),
+    install_skill(&skill_path(), SKILL, "/hippo review")
+}
+
+pub(crate) fn install_skill(path: &Path, skill: &str, invocation: &str) -> Result<String> {
+    let what = match std::fs::read_to_string(path) {
+        Ok(t) if t == skill => return Ok("already set".into()),
         Ok(t) if is_our_skill(&t) => "updated",
-        _ if path.parent().is_some_and(|d| d.exists()) => return Ok("skipped: ~/.claude/skills/hippo exists and isn't hippo's".into()),
+        _ if path.parent().is_some_and(|d| d.exists()) => {
+            return Ok(format!("skipped: {} exists and isn't hippo's", crate::util::pretty_path(path)));
+        }
         _ => "added",
     };
     std::fs::create_dir_all(path.parent().unwrap())?;
-    crate::util::atomic_write(&path, SKILL.as_bytes())?;
-    Ok(format!("{what}: /hippo review"))
+    crate::util::atomic_write(path, skill.as_bytes())?;
+    Ok(format!("{what}: {invocation}"))
 }
 
 fn disconnect_skill() -> Result<String> {
-    let path = skill_path();
-    if !std::fs::read_to_string(&path).is_ok_and(|t| is_our_skill(&t)) {
+    remove_skill(&skill_path())
+}
+
+pub(crate) fn remove_skill(path: &Path) -> Result<String> {
+    if !std::fs::read_to_string(path).is_ok_and(|t| is_our_skill(&t)) {
         return Ok("untouched".into());
     }
-    std::fs::remove_file(&path)?;
+    std::fs::remove_file(path)?;
     let _ = std::fs::remove_dir(path.parent().unwrap()); // only if now empty
+    Ok("removed".into())
+}
+
+/// Install a generated extension/plugin, leaving a same-named user file alone.
+pub(crate) fn install_managed(path: &Path, text: &str, harness: &str) -> Result<String> {
+    let managed = format!("Managed by `hippo connect {harness}`");
+    let what = match std::fs::read_to_string(path) {
+        Ok(t) if t == text => return Ok("already set".into()),
+        Ok(t) if t.contains(&managed) => "updated",
+        Ok(_) => return Ok(format!("skipped: {} exists and isn't hippo's", crate::util::pretty_path(path))),
+        Err(_) => "added",
+    };
+    crate::util::atomic_write(path, text.as_bytes())?;
+    Ok(what.into())
+}
+
+pub(crate) fn remove_managed(path: &Path, harness: &str) -> Result<String> {
+    let managed = format!("Managed by `hippo connect {harness}`");
+    if !std::fs::read_to_string(path).is_ok_and(|t| t.contains(&managed)) {
+        return Ok("untouched".into());
+    }
+    std::fs::remove_file(path)?;
     Ok("removed".into())
 }
 
