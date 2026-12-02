@@ -127,3 +127,66 @@ fn repo_roots_are_cached_and_checked_against_the_repo() {
     assert_ne!(other, first);
     assert_eq!(project().0.values().collect::<Vec<_>>(), [&vec![other]]);
 }
+
+#[test]
+fn a_matching_tool_call_gets_the_memory_once_per_session() {
+    use std::io::Write;
+    let tmp = tempfile::tempdir().unwrap();
+    let key = hippo::crypto::Key::generate(&tmp.path().join("key.txt")).unwrap();
+    let v = hippo::vault::Vault::init(&tmp.path().join("v"), &key).unwrap();
+    let mem = |name: &str, triggers: &str| hippo::memory::Memory {
+        name: name.into(),
+        kind: "reference".into(),
+        description: format!("about {name}"),
+        body: format!("Rules for {name}."),
+        extra: [("triggers".to_string(), triggers.to_string())].into(),
+        ..Default::default()
+    };
+    v.remember(&mem("laptop-access", "pop-os|aq_spark")).unwrap();
+    v.remember_by(&mem("unreviewed", "pop-os"), Some("claude-code")).unwrap();
+    let run = |args: &[&str], input: serde_json::Value| {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_hippo"))
+            .env("HIPPO_HOME", tmp.path())
+            .env("CLAUDE_CONFIG_DIR", tmp.path().join("claude"))
+            .env_remove("CLAUDECODE")
+            .env_remove("CLAUDE_CODE_ENTRYPOINT")
+            .env_remove("AI_AGENT")
+            .arg("--vault")
+            .arg(&v.root)
+            .args(args)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        write!(child.stdin.take().unwrap(), "{input}").unwrap();
+        String::from_utf8(child.wait_with_output().unwrap().stdout).unwrap()
+    };
+    let ssh = |session: &str| {
+        serde_json::json!({"cwd": tmp.path(), "session_id": session, "hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": "ssh pop-os uptime"}})
+    };
+    let out: serde_json::Value = serde_json::from_str(&run(&["match", "--claude"], ssh("aaaaaaaa-1"))).unwrap();
+    assert_eq!(out["hookSpecificOutput"]["hookEventName"], "PreToolUse");
+    let text = out["hookSpecificOutput"]["additionalContext"].as_str().unwrap();
+    assert!(text.contains("`laptop-access` applies here (matched `pop-os`)") && text.ends_with("Rules for laptop-access."), "{text}");
+    assert!(!text.contains("unreviewed"), "drafts wait for the user: {text}");
+
+    assert_eq!(run(&["match", "--claude"], ssh("aaaaaaaa-1")), "", "once per session");
+    assert!(run(&["match"], ssh("bbbbbbbb-2")).starts_with("🦛 hippo: your memory `laptop-access`"));
+    let quiet = serde_json::json!({"cwd": tmp.path(), "session_id": "bbbbbbbb-2", "tool_name": "Bash", "tool_input": {"command": "ls"}});
+    assert_eq!(run(&["match", "--claude"], quiet), "");
+
+    // A compaction drops what the session got: it may come again.
+    run(&["context"], serde_json::json!({"cwd": tmp.path(), "session_id": "aaaaaaaa-1", "source": "compact"}));
+    assert!(run(&["match"], ssh("aaaaaaaa-1")).contains("laptop-access"));
+
+    assert!(run(&["--human", "trigger", "laptop-access", ".*"], serde_json::json!({})).is_empty(), "a trigger that matches everything is refused");
+    assert!(run(&["--human", "trigger", "laptop-access", "pop-os", "aq_spark", "oryx"], serde_json::json!({})).contains("pop-os|aq_spark|oryx"));
+    assert!(run(&["--human", "match", "scp model.bin oryx:"], serde_json::json!({})).contains("pushed   laptop-access (matched `oryx`)"));
+
+    let prompt = serde_json::json!({"cwd": tmp.path(), "session_id": "cccccccc-3", "hook_event_name": "UserPromptSubmit", "prompt": "copy it to aq_spark"});
+    let out: serde_json::Value = serde_json::from_str(&run(&["match", "--claude"], prompt)).unwrap();
+    assert_eq!(out["hookSpecificOutput"]["hookEventName"], "UserPromptSubmit");
+    let log = std::fs::read_to_string(v.root.join(".hippo/log.jsonl")).unwrap();
+    assert_eq!(log.lines().filter(|l| l.contains("\"pushed\":")).count(), 4, "{log}");
+    assert!(log.contains(r#""action":"recall","name":"laptop-access","shared":"full text","pushed":"pop-os""#), "{log}");
+}

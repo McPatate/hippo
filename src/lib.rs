@@ -21,6 +21,7 @@ pub mod safety;
 pub mod secrets;
 pub mod state;
 pub mod statusline;
+pub mod trigger;
 pub mod ui;
 pub mod util;
 pub mod vault;

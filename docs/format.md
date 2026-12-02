@@ -24,6 +24,8 @@ description: one line
 type: user | feedback | project | reference | note | handoff
 tags: a, b
 visibility: all | private | project:<key>   # who may read it (default all)
+triggers: pop-os|192\.168\.1\.7           # one regex (case-insensitive): push the memory to an agent when
+                                            # a tool call or a prompt matches (approved memories only)
 by: user | <agent>          # who wrote this version
 updated: 2026-11-09T12:00:00Z
 status: draft | forget      # an agent change the user hasn't reviewed (absent = confirmed)

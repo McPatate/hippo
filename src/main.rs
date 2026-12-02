@@ -67,6 +67,11 @@ enum Cmd {
         #[arg(long)]
         allow_secret: bool,
     },
+    /// When to push a memory to agents: regexes matched against their tool calls and your prompts (none: stop pushing it)
+    Trigger {
+        name: String,
+        patterns: Vec<String>,
+    },
     /// Scan all memories and history for secrets (heuristic + trufflehog if installed, offline)
     Scan,
     /// Recent actions on this vault (saves, backups, restores, merges…)
@@ -156,6 +161,14 @@ enum Cmd {
         /// First collect what Claude Code's auto memory wrote since (as drafts to review)
         #[arg(long)]
         claude: bool,
+    },
+    /// Memories to push to an agent for what it is doing (a harness hook's JSON on stdin: a tool call or a prompt)
+    Match {
+        /// Answer in Claude Code's hook format
+        #[arg(long)]
+        claude: bool,
+        /// Try a command, path or prompt by hand: which memories would it bring up here?
+        text: Option<String>,
     },
     /// Connect hippo to an agent harness (MCP + memory instructions + optional status line)
     Connect {
@@ -777,6 +790,10 @@ async fn run(cli: &Cli, out: &Out) -> Result<()> {
                 }
             }
             let scope = hippo::project::Scope::here(&v, &cwd);
+            hippo::trigger::sweep(&v);
+            if matches!(hook["source"].as_str(), Some("compact" | "clear")) {
+                hippo::trigger::Seen::load(&v, hook["session_id"].as_str().unwrap_or_default()).forget();
+            }
             let idx = hippo::context::index(&v.list().unwrap_or_default(), &scope, hippo::context::BUDGET);
             let names: Vec<&str> = idx.lines().filter_map(|l| l.strip_prefix("- ")).filter(|l| !l.starts_with('…')).filter_map(|l| l.split(' ').next()).collect();
             let total: usize = idx.split_whitespace().nth(2).and_then(|n| n.parse().ok()).unwrap_or(0);
@@ -795,6 +812,61 @@ async fn run(cli: &Cli, out: &Out) -> Result<()> {
             if pending > 0 {
                 let review = if hook["harness"] == "pi" { "/skill:hippo review" } else { "/hippo review" };
                 println!("🦛 {pending} change(s) to the memory wait for the user's decision: suggest `{review}` when it fits.");
+            }
+            Ok(())
+        }
+        Cmd::Match { claude, text } => {
+            // Runs before every tool call: never fail one, and say nothing when nothing matches.
+            let mut input = Vec::new();
+            if text.is_none() && !std::io::stdin().is_terminal() {
+                let _ = std::io::stdin().read_to_end(&mut input);
+            }
+            let t = std::time::Instant::now();
+            let hook = match text {
+                Some(text) => json!({"prompt": text, "tool_input": {"text": text}}),
+                None => serde_json::from_slice::<Value>(&input).unwrap_or_default(),
+            };
+            if hook["tool_name"].as_str().is_some_and(|n| n.starts_with("mcp__hippo__")) {
+                return Ok(());
+            }
+            let cwd = hook["cwd"].as_str().map(PathBuf::from).unwrap_or_else(|| std::env::current_dir().unwrap_or_default());
+            let Ok(v) = vault_path(cli).and_then(|p| Vault::open(&p)) else { return Ok(()) };
+            let memories = v.list().unwrap_or_default();
+            let scope = hippo::project::Scope::here(&v, &cwd);
+            let eligible = hippo::trigger::eligible(&memories, &scope);
+            if let Some(text) = text {
+                let fired = hippo::trigger::fired(&eligible, text);
+                let related = hippo::trigger::related(&eligible, text);
+                out.done(
+                    json!({"pushed": fired.iter().map(|(m, s)| json!({"name": m.name, "matched": s})).collect::<Vec<_>>(), "pointed": related.iter().map(|m| &m.name).collect::<Vec<_>>()}),
+                    || {
+                        let mut lines: Vec<String> = fired.iter().map(|(m, s)| format!("pushed   {} (matched `{s}`)", m.name)).collect();
+                        lines.extend(related.iter().map(|m| format!("pointed  {} (as a prompt)", m.name)));
+                        if lines.is_empty() { "nothing matches".into() } else { lines.join("\n") }
+                    },
+                );
+                return Ok(());
+            }
+            let session = hook["session_id"].as_str().unwrap_or_default();
+            let mut seen = hippo::trigger::Seen::load(&v, session);
+            let push = hippo::trigger::push(&eligible, &hook, &seen);
+            if push.is_empty() {
+                return Ok(());
+            }
+            seen.add(&push);
+            let (session, project) = (session.get(..8).unwrap_or(session), scope.keys.join("+"));
+            for (m, matched) in &push.memories {
+                hippo::log::record(&v.root, "recall", json!({"name": m.name, "shared": "full text", "pushed": matched, "ms": t.elapsed().as_millis(), "project": project, "session": session}));
+            }
+            if !push.pointers.is_empty() {
+                let names: Vec<&str> = push.pointers.iter().map(|m| m.name.as_str()).collect();
+                hippo::log::record(&v.root, "point", json!({"names": names, "shared": "descriptions", "ms": t.elapsed().as_millis(), "project": project, "session": session}));
+            }
+            if *claude {
+                let event = hook["hook_event_name"].as_str().unwrap_or(if hook["prompt"].is_string() { "UserPromptSubmit" } else { "PreToolUse" });
+                println!("{}", json!({"hookSpecificOutput": {"hookEventName": event, "additionalContext": push.render()}}));
+            } else {
+                println!("{}", push.render());
             }
             Ok(())
         }
@@ -877,6 +949,25 @@ async fn run(cli: &Cli, out: &Out) -> Result<()> {
                         format!("{}  {:<15} {}\n", dim(&at), bold(action), rest.join("  "))
                     })
                     .collect()
+            });
+            Ok(())
+        }
+        Cmd::Trigger { name, patterns } => {
+            let v = open_vault(cli)?;
+            let mut m = v.read_memory(name).ok().filter(|m| out.sees(&v, m)).with_context(|| format!("no memory named `{name}`"))?;
+            let triggers = hippo::trigger::join(patterns)?;
+            if triggers.is_empty() {
+                m.extra.remove(hippo::trigger::KEY);
+            } else {
+                m.extra.insert(hippo::trigger::KEY.into(), triggers.clone());
+            }
+            v.remember_by(&m, out.writer().as_deref())?;
+            out.done(json!({"name": m.name, "triggers": triggers}), || {
+                if triggers.is_empty() {
+                    format!("{} {} is no longer pushed to agents", green("✓"), m.name)
+                } else {
+                    format!("{} {} is pushed to agents when a tool call or prompt matches `{triggers}`\n  → Try it: `hippo match '<a command or a prompt>'`", green("✓"), m.name)
+                }
             });
             Ok(())
         }
