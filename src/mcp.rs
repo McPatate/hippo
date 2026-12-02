@@ -48,6 +48,8 @@ on that topic. Don't `remember` work state, and no dates in names.\n\
 when time matters, give an absolute date; the current state of work goes in a `handoff`.\n\
 - Facts that only matter in one project: `remember` with `visibility: \"project\"` (the folder this session started in) \
 or `\"project:<key>\"` when they belong to another project than that folder.\n\
+- hippo pushes a memory to agents when a tool call or prompt matches its `triggers`. Give `triggers` when a memory is about \
+something specific an agent reaches for (a host, a path, a command, a tool); none for general preferences.\n\
 - After saving, updating or forgetting a memory, say so in one short line in your reply, e.g. `🦛 remembered prefers-rust`, so the user can see what changed.\n\
 - If a response starts with `⚠️ MEMORY MERGE CONFLICT`, resolve it with `resolve_conflict` before \
 continuing: keep information from both sides when they are compatible; if they genuinely disagree, \
@@ -96,6 +98,10 @@ pub struct RememberArgs {
     pub tags: Option<Vec<String>>,
     /// `all` (default), `private` (never returned to agents), `project` (only in the project this session started in), or `project:<key>` (another project).
     pub visibility: Option<String>,
+    /// When to push this memory to agents without waiting for a `recall`: regexes (case-insensitive) matched against
+    /// tool calls (commands, file paths, URLs, tool names) and the user's prompts, e.g. a hostname, a config path,
+    /// `gh stack`. For memories about something specific an agent could reach for; `[]` removes them.
+    pub triggers: Option<Vec<String>>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -133,6 +139,9 @@ pub struct ListArgs {
     /// Optional filter: user, feedback, project, reference, note.
     #[serde(rename = "type")]
     pub kind: Option<String>,
+    /// True for a memory review: each line also says how often the memory was read in the last 30 days and what triggers it has.
+    #[serde(default)]
+    pub review: bool,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -180,6 +189,8 @@ pub enum OpArg {
         tags: Option<Vec<String>>,
         /// `all`, `private`, `project` (this one) or `project:<key>`.
         visibility: Option<String>,
+        /// Regexes that push this memory to agents when a tool call or prompt matches (default: unchanged; `[]` removes them).
+        triggers: Option<Vec<String>>,
     },
     /// The same memory under a new name.
     Rename { from: String, to: String },
@@ -201,6 +212,15 @@ pub struct DecideArgs {
     /// them by count per project in the dialog. Only when the user asked for it.
     #[serde(default)]
     pub elsewhere: bool,
+}
+
+fn set_triggers(m: &mut Memory, triggers: Option<Vec<String>>) -> Result<(), McpError> {
+    let Some(triggers) = triggers else { return Ok(()) };
+    match crate::trigger::join(&triggers).map_err(|e| McpError::invalid_params(format!("{e:#}"), None))? {
+        t if t.is_empty() => drop(m.extra.remove(crate::trigger::KEY)),
+        t => drop(m.extra.insert(crate::trigger::KEY.into(), t)),
+    }
+    Ok(())
 }
 
 /// What the user answered in a dialog hippo showed them.
@@ -294,6 +314,29 @@ impl HippoServer {
         details["project"] = serde_json::json!(self.scope.read().unwrap().keys.join("+"));
         details["session"] = serde_json::json!(self.session);
         crate::log::record(&vault.root, action, details);
+    }
+
+    /// For a review: how much each listed memory was used (from the local log) and what pushes it.
+    fn with_use(&self, vault: &Vault, lines: Vec<String>) -> Vec<String> {
+        let since = (crate::util::now() - chrono::TimeDelta::days(30)).to_rfc3339();
+        let mut reads: std::collections::HashMap<String, (usize, usize)> = Default::default();
+        for e in crate::log::tail(&vault.root, usize::MAX) {
+            if e["action"] == "recall" && e["review"] != true && e["at"].as_str().is_some_and(|at| at >= since.as_str()) {
+                let r = reads.entry(e["name"].as_str().unwrap_or_default().to_string()).or_default();
+                r.0 += 1;
+                r.1 += usize::from(e["pushed"].is_string());
+            }
+        }
+        lines
+            .into_iter()
+            .map(|line| {
+                let name = line[2..].split(' ').next().unwrap_or_default();
+                let (n, pushed) = reads.get(name).copied().unwrap_or_default();
+                let pushed = if pushed > 0 { format!(", {pushed} pushed") } else { String::new() };
+                let triggers = vault.read_memory(name).ok().and_then(|m| m.extra.get(crate::trigger::KEY).cloned());
+                format!("{line} · {n} reads in 30 days{pushed} · {}", triggers.map(|t| format!("triggers: `{t}`")).unwrap_or_else(|| "no triggers".into()))
+            })
+            .collect()
     }
 
     /// In scope, and not on its way out (an agent asked to forget it).
@@ -472,6 +515,7 @@ impl HippoServer {
                 return Err(McpError::invalid_params(format!("visibility `{v}`: use all, private, project (this one) or project:<key>"), None));
             }
         }
+        set_triggers(&mut m, a.triggers)?;
         reject_secrets(&vault, &m.render())?;
         let agent = crate::safety::agent_name().unwrap_or_else(|| "agent".into());
         let commit = vault.remember_by(&m, Some(&agent)).map_err(err)?;
@@ -575,6 +619,7 @@ impl HippoServer {
             self.log(&vault, "recall", d);
             let from = m.provenance(m.updated().is_none().then(|| vault.last_changed(&m.name)).flatten());
             let from = if from.is_empty() { String::new() } else { format!(" · {from}") };
+            crate::trigger::Seen::load(&vault, &self.session).recalled(&m.name);
             receipts.push(format!("`{}`{from}", m.name));
             bodies.push(m.render());
         }
@@ -595,6 +640,7 @@ impl HippoServer {
             .filter(|m| a.kind.as_ref().is_none_or(|k| &m.kind == k) && self.visible(m))
             .map(|m| format!("- {} [{}]{} {}", m.name, m.kind, if m.needs_review() { " (unconfirmed)" } else { "" }, m.description))
             .collect();
+        let lines = if a.review { self.with_use(&vault, lines) } else { lines };
         let filter = a.kind.as_ref().map(|k| format!(" ({k})")).unwrap_or_default();
         self.log(&vault, "list", serde_json::json!({"count": lines.len(), "shared": "descriptions", "ms": t.elapsed().as_millis()}));
         self.reply(&vault, format!("listed {} memories{filter}", lines.len()), lines.join("\n"))
@@ -782,7 +828,7 @@ impl HippoServer {
             }
         };
         Ok(match op {
-            OpArg::Write { name, content, description, kind, tags, visibility: vis } => {
+            OpArg::Write { name, content, description, kind, tags, visibility: vis, triggers } => {
                 let existing = vault.read_memory(&name).ok().or_else(|| current(&name).and_then(|(_, old)| vault.read_memory(&old).ok()));
                 if existing.as_ref().is_some_and(|m| !self.reviewable(m)) {
                     return Err(McpError::invalid_params(format!("the name `{name}` is taken outside this project; pick another"), None));
@@ -804,6 +850,7 @@ impl HippoServer {
                     Some("all") => drop(m.extra.remove("visibility")),
                     Some(v) => drop(m.extra.insert("visibility".into(), v.into())),
                 }
+                set_triggers(&mut m, triggers)?;
                 reject_secrets(vault, &m.render())?;
                 Op::Write(m)
             }

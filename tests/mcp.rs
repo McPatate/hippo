@@ -331,3 +331,22 @@ fn recall_reads_several_memories_in_one_call() {
     let (_, out) = c.call("recall", json!({"name": "pr-style"}), "accept");
     assert!(out.contains("name: pr-style") && !out.contains("name: atomic-prs"), "{out}");
 }
+
+#[test]
+fn remember_sets_triggers_and_refuses_ones_that_match_everything() {
+    let (tmp, v) = setup();
+    let mut c = Client::start(&v, tmp.path(), false);
+    let (_, out) = c.call("remember", json!({"name": "laptop", "content": "Key-only ssh.", "triggers": ["pop-os", "192\\.168\\.1\\.157"]}), "accept");
+    assert!(out.contains("remembered"), "{out}");
+    assert_eq!(v.read_memory("laptop").unwrap().extra.get("triggers").map(String::as_str), Some("pop-os|192\\.168\\.1\\.157"));
+    c.call("recall", json!({"name": "laptop"}), "accept");
+    let (_, out) = c.call("list_memories", json!({"review": true}), "accept");
+    assert!(out.contains(" · 1 reads in 30 days · triggers: `pop-os|192\\.168\\.1\\.157`"), "{out}");
+    assert!(out.contains("- pr-style [feedback]  · 0 reads in 30 days · no triggers"), "{out}");
+    let (_, out) = c.call("remember", json!({"name": "laptop", "content": "Key-only ssh, no sudo."}), "accept");
+    assert!(v.read_memory("laptop").unwrap().extra.contains_key("triggers"), "kept when not given: {out}");
+    let (_, out) = c.call("remember", json!({"name": "laptop", "content": "Key-only ssh.", "triggers": [".*"]}), "accept");
+    assert!(out.contains("would match everything"), "{out}");
+    c.call("remember", json!({"name": "laptop", "content": "Key-only ssh.", "triggers": []}), "accept");
+    assert!(!v.read_memory("laptop").unwrap().extra.contains_key("triggers"));
+}

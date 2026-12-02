@@ -21,8 +21,9 @@ Read everything before the first question: pending drafts and existing memories 
    organized. It wins over the defaults below.
 2. `pending_changes`: what agents changed that the user hasn't decided yet (drafts, removals,
    renames). A draft is a candidate, not a memory to keep as it is.
-3. `list_memories`, then `recall` (with `review: true`, so these reads don't count as uses) what
-   you need to compare.
+3. `list_memories` with `review: true` (each line then says how often the memory was read in the
+   last 30 days and what `triggers` push it to agents), then `recall` (with `review: true`, so these
+   reads don't count as uses) what you need to compare.
 4. Classify every pending change and every memory worth touching:
    - **lasting and well placed** (a rule, a preference, a fact that will still hold in a month)
      → approve as is
@@ -42,6 +43,11 @@ Read everything before the first question: pending drafts and existing memories 
      (it is about who the user is or how they work everywhere, or it was useful in several
      projects). Ask "make it global?", not "scope it to its project?". Rules learned in a work repo
      are often ambiguous: ask about each one, never as a batch.
+   - **never read**: 0 reads in 30 days and no triggers, on a memory older than that → if it is
+     about something specific an agent reaches for (a host, a path, a command, a tool), give it
+     `triggers` (a `write` with `triggers`); if nothing would ever call for it, retire it
+   - **triggers** that are too broad (they would fire on everyday commands) or that miss the words
+     an agent would actually use → fix them
    - personal details agents don't need (emails, phone numbers) → drop them
 5. Show the plan in a few lines before asking anything: counts per kind, then one line per item
    (e.g. "fold 3 safetensors 0.9 handoffs → safetensors-release-process", "stale:
