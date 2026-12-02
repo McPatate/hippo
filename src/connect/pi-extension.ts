@@ -8,11 +8,11 @@ const HIPPO = __HIPPO_EXE__;
 const INSTRUCTIONS = __HIPPO_INSTRUCTIONS__;
 let index = "";
 
-function run(args: string[], ctx: any, source?: string): string {
+function run(args: string[], ctx: any, hook: object = {}): string {
   try {
     return execFileSync(HIPPO, args, {
       cwd: ctx.cwd,
-      input: JSON.stringify({ cwd: ctx.cwd, harness: "pi", source, session_id: ctx.sessionManager?.getSessionId?.() }),
+      input: JSON.stringify({ cwd: ctx.cwd, harness: "pi", session_id: ctx.sessionManager?.getSessionId?.(), ...hook }),
       encoding: "utf8",
       timeout: 10_000,
       maxBuffer: 1024 * 1024,
@@ -31,17 +31,27 @@ function updateStatus(ctx: any) {
 
 export default function (pi: ExtensionAPI) {
   pi.on("session_start", async (event, ctx) => {
-    index = run(["context"], ctx, event.reason);
+    index = run(["context"], ctx, { source: event.reason });
     updateStatus(ctx);
   });
 
   pi.on("session_compact", async (_event, ctx) => {
-    index = run(["context"], ctx, "compact");
+    index = run(["context"], ctx, { source: "compact" });
   });
 
   // A prompt section, not a message: pi patches it when the index changes and it survives compaction.
-  pi.on("before_agent_start", (event) => {
+  // Memories the prompt brings up come as a hidden message next to it.
+  pi.on("before_agent_start", (event, ctx) => {
     event.systemPromptOptions.sections.hippo = [INSTRUCTIONS, index].filter(Boolean).join("\n\n");
+    if (event.messageType !== "user") return;
+    const content = run(["match"], ctx, { prompt: event.prompt });
+    if (content) return { message: { customType: "hippo", content, display: false } };
+  });
+
+  // Memories whose triggers match a tool call reach the model with that tool's result.
+  pi.on("tool_result", (event, ctx) => {
+    const text = run(["match"], ctx, { tool_name: event.toolName, tool_input: event.input });
+    if (text) return { content: [...event.content, { type: "text", text }], structuredContent: event.structuredContent };
   });
 
   pi.on("agent_settled", async (_event, ctx) => {
