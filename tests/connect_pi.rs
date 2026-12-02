@@ -35,7 +35,7 @@ fn connect_and_disconnect_round_trip() {
         std::env::set_var("PATH", format!("{}:{}", bin.display(), std::env::var("PATH").unwrap()));
     }
 
-    let r = hippo::connect::pi::connect().unwrap();
+    let r = hippo::connect::pi::connect(true).unwrap();
     assert!(r.mcp.starts_with("updated"), "{}", r.mcp);
     let config: serde_json::Value = serde_json::from_str(&read(&pi.join("mcp.json"))).unwrap();
     assert_eq!(config["mcpServers"]["other"]["command"], "other-server");
@@ -51,10 +51,13 @@ fn connect_and_disconnect_round_trip() {
     assert!(!skill.contains("{{") && !skill.contains("AskUserQuestion") && !skill.contains("$ARGUMENTS"), "{skill}");
     assert!(read(&pi.join("AGENTS.md")).contains("/skill:hippo review"));
 
-    let r = hippo::connect::pi::connect().unwrap();
+    assert!(read(&extension).contains("const PIXEL = true;"));
+    let r = hippo::connect::pi::connect(true).unwrap();
     assert!(r.mcp.starts_with("already"));
     assert_eq!(read(&pi.join("AGENTS.md")).matches("hippo:start").count(), 1);
     assert_eq!(r.session_start, "already set");
+    hippo::connect::pi::connect(false).unwrap();
+    assert!(read(&extension).contains("const PIXEL = false;"), "--no-pixel");
 
     let r = hippo::connect::pi::disconnect().unwrap();
     assert!(r.mcp.contains("restored"), "{}", r.mcp);
@@ -71,7 +74,7 @@ fn connect_and_disconnect_round_trip() {
     std::fs::create_dir_all(pi.join("skills/hippo")).unwrap();
     let skill = pi.join("skills/hippo/SKILL.md");
     std::fs::write(&skill, "---\nname: hippo\ndescription: mine\n---\n").unwrap();
-    let r = hippo::connect::pi::connect().unwrap();
+    let r = hippo::connect::pi::connect(true).unwrap();
     assert!(r.session_start.starts_with("skipped"), "{}", r.session_start);
     assert!(r.skill.starts_with("skipped"), "{}", r.skill);
     hippo::connect::pi::disconnect().unwrap();

@@ -214,7 +214,11 @@ enum Harness {
         pixel: bool,
     },
     /// pi (MCP + AGENTS.md + session/compaction context extension + footer + skill)
-    Pi,
+    Pi {
+        /// One plain line in the footer, without the pixel hippo buddy
+        #[arg(long)]
+        no_pixel: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -622,7 +626,7 @@ async fn cmd_init(out: &Out, cli: &Cli, path: Option<PathBuf>, remote: Option<St
         if pi_connected {
             out.say(format!("  {} pi already connected", green("✓")));
         } else if (interactive || yes) && ask("Connect pi? (memory tools, instructions, session context, footer)")? {
-            let r = hippo::connect::pi::connect()?;
+            let r = hippo::connect::pi::connect(true)?;
             out.say(format!("  {} pi connected: MCP {} · instructions {} · context {}", green("✓"), r.mcp, r.instructions, r.session_start));
             pi_connected = true;
         }
@@ -893,12 +897,12 @@ async fn run(cli: &Cli, out: &Out) -> Result<()> {
             });
             Ok(())
         }
-        Cmd::Connect { harness: Harness::Pi } => {
-            let r = hippo::connect::pi::connect()?;
+        Cmd::Connect { harness: Harness::Pi { no_pixel } } => {
+            let r = hippo::connect::pi::connect(!*no_pixel)?;
             out.done(json!(r), || portable_connected("pi", &r));
             Ok(())
         }
-        Cmd::Disconnect { harness: Harness::Pi } => {
+        Cmd::Disconnect { harness: Harness::Pi { .. } } => {
             let r = hippo::connect::pi::disconnect()?;
             out.done(json!(r), || portable_disconnected("pi", &r));
             Ok(())

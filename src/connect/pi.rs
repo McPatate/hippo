@@ -99,9 +99,12 @@ fn disconnect_mcp() -> Result<String> {
     Ok(if restored { "removed; restored your previous hippo entry" } else { "removed (user scope)" }.into())
 }
 
-fn extension() -> String {
+fn extension(pixel: bool) -> String {
     let json = |s: &str| serde_json::to_string(s).unwrap();
-    EXTENSION.replace("__HIPPO_EXE__", &json(&super::exe())).replace("__HIPPO_INSTRUCTIONS__", &json(crate::mcp::INSTRUCTIONS))
+    EXTENSION
+        .replace("__HIPPO_EXE__", &json(&super::exe()))
+        .replace("__HIPPO_INSTRUCTIONS__", &json(crate::mcp::INSTRUCTIONS))
+        .replace("__HIPPO_PIXEL__", if pixel { "true" } else { "false" })
 }
 
 /// Claude Code's skill with pi's own way to decide: the survey is the same everywhere.
@@ -114,14 +117,14 @@ pub fn available() -> bool {
     super::command_available("pi")
 }
 
-pub fn connect() -> Result<HarnessReport> {
+pub fn connect(pixel: bool) -> Result<HarnessReport> {
     if !available() {
         bail!("pi CLI not found on PATH\n  → Install pi, or add the MCP server manually: `hippo mcp`");
     }
     Ok(HarnessReport {
         mcp: connect_mcp()?,
         instructions: super::write_instruction_block(&pi_dir().join("AGENTS.md"), "pi", &super::instructions("pi"), false)?,
-        session_start: super::install_managed(&extension_path(), &extension(), "pi")?,
+        session_start: super::install_managed(&extension_path(), &extension(pixel), "pi")?,
         skill: super::install_skill(&skill_path(), &skill(), "/skill:hippo review").unwrap_or_else(|e| format!("failed: {e:#}")),
     })
 }

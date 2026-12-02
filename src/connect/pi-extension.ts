@@ -1,11 +1,13 @@
 // Managed by `hippo connect pi`; `hippo disconnect pi` removes this file.
 // Dependency-free: pi supplies the extension API and Node's built-ins.
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 const HIPPO = __HIPPO_EXE__;
 // pi gives the model no server instructions for tools it declares directly.
 const INSTRUCTIONS = __HIPPO_INSTRUCTIONS__;
+// The pixel buddy, or one plain line in the footer (`hippo connect pi --no-pixel`).
+const PIXEL = __HIPPO_PIXEL__;
 let index = "";
 
 function run(args: string[], ctx: any, hook: object = {}): string {
@@ -25,13 +27,42 @@ function run(args: string[], ctx: any, hook: object = {}): string {
 }
 
 function updateStatus(ctx: any) {
-  if (!ctx.hasUI) return;
-  ctx.ui.setStatus("hippo", run(["statusline"], ctx) || "🦛 hippo");
+  if (!PIXEL && ctx.hasUI) ctx.ui.setStatus("hippo", run(["statusline"], ctx) || "🦛 hippo");
+}
+
+// The buddy lives in a widget below the editor (the footer holds one line, the hippo needs three),
+// redrawn every second without blocking pi.
+let timer: ReturnType<typeof setInterval> | undefined;
+let shown = "";
+
+function drawBuddy(ctx: any) {
+  const child = execFile(HIPPO, ["statusline"], { cwd: ctx.cwd, timeout: 5_000, env: { ...process.env, HIPPO_PIXEL: "1", AI_AGENT: "pi" } }, (error, stdout) => {
+    const text = error ? "" : stdout.trimEnd();
+    if (!text || text === shown) return;
+    shown = text;
+    ctx.ui.setWidget("hippo", text.split("\n"), { placement: "belowEditor" });
+  });
+  child.stdin?.end(JSON.stringify({ cwd: ctx.cwd }));
+}
+
+function startBuddy(ctx: any) {
+  stopBuddy();
+  if (!PIXEL || !ctx.hasUI) return;
+  drawBuddy(ctx);
+  timer = setInterval(() => drawBuddy(ctx), 1_000);
+  timer.unref?.();
+}
+
+function stopBuddy() {
+  if (timer) clearInterval(timer);
+  timer = undefined;
+  shown = "";
 }
 
 export default function (pi: ExtensionAPI) {
   pi.on("session_start", async (event, ctx) => {
     index = run(["context"], ctx, { source: event.reason });
+    startBuddy(ctx);
     updateStatus(ctx);
   });
 
@@ -57,4 +88,6 @@ export default function (pi: ExtensionAPI) {
   pi.on("agent_settled", async (_event, ctx) => {
     updateStatus(ctx);
   });
+
+  pi.on("session_shutdown", () => stopBuddy());
 }
