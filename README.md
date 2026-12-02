@@ -21,6 +21,7 @@ There are plenty of memory tools for AI agents. hippo is built around one promis
 - **Multi-device without silent data loss.** Devices merge through git. Conflicts are kept, never dropped, and reported to your agent so it can resolve them or ask you.
 - **You approve what agents remember.** Agent writes are drafts until you review the diff, and every memory says who wrote it and when. Ask your agent for 🧹 cleanup (the `cleanup` prompt) to merge duplicates and fix stale notes together.
 - **Works with Claude Code's own memory.** Each session starts with the memory index for its project (also after a compaction), and what Claude's auto memory writes is collected into hippo as drafts. Claude's files then follow what you approve: rejected, edited and forgotten memories are updated there too.
+- **Memories come to the agent.** Give a memory `triggers` (a hostname, a path, a command) and hippo hands it to the agent when a tool call or your prompt matches, once per session, instead of hoping the agent thinks of looking. Only memories you approved are pushed.
 - **Any agent, no lock-in.** Claude, ChatGPT, local models: agents are replaceable clients over MCP.
 - **One small binary** (plus `git`). No runtime, no dependency tree pulled at install time.
 
@@ -36,14 +37,15 @@ There are plenty of memory tools for AI agents. hippo is built around one promis
 | `hippo add <name> [-m …] [-t user\|feedback\|project\|reference\|note]` | save a memory (stdin / `$EDITOR` work too) |
 | `hippo ls`, `show`, `search`, `rm` | browse |
 | `hippo project [link <key> [dir]]` | projects that scoped memories belong to; recognized by git repo, so moves and clones just work |
+| `hippo trigger <name> [regex…]` · `hippo match '<text>'` | push a memory to agents when a tool call or prompt matches · try what a command or prompt would bring up |
 | `hippo review` | approve or reject what agents changed (their writes are drafts until you do) |
 | `hippo save` | commit edits made directly to the files |
 | `hippo backup` · `hippo sync` | back up · pull other devices, merge, back up |
 | `hippo restore <user>/<bucket>` | new machine: rebuild from backup + key |
 | `hippo login [--device]` | sign in with Hugging Face (only if `hf auth login` isn't set up) |
 | `hippo key` | where your key is and how to keep it safe |
-| `hippo connect claude [--pixel]` · `hippo disconnect claude` | MCP + memory instructions + status line (wraps yours) + a `/hippo` skill: `/hippo review` goes through pending changes and tidies your memory with you, decided in Claude Code; fully reversible |
-| `hippo connect pi` · `hippo disconnect pi` | User-scope MCP + `AGENTS.md` + memory index on startup/compaction + footer + `/skill:hippo review`; fully reversible |
+| `hippo connect claude [--pixel]` · `hippo disconnect claude` | MCP + memory instructions + hooks (memory index at session start, triggered memories) + status line (wraps yours) + a `/hippo` skill: `/hippo review` goes through pending changes and tidies your memory with you, decided in Claude Code; fully reversible |
+| `hippo connect pi` · `hippo disconnect pi` | User-scope MCP + `AGENTS.md` + memory index on startup/compaction + triggered memories + footer + `/skill:hippo review`; fully reversible |
 | `hippo import claude-code [--dry-run]` | import Claude Code memories (re-runnable, read-only on the source) |
 | `hippo statusline [--wrap '<cmd>']` | `🦛 remembered prefers-rust 3s ago · ✓ backed up #12 · 73 memories` |
 | `hippo buddy [--name …] [--color …]` | meet your hippo (the `--pixel` status line) |
