@@ -43,7 +43,7 @@ fn a_pending_change_is_one_decision() {
     let m = pending.iter().find(|p| p.meta.title == "merge into pr-style").unwrap();
     assert_eq!(m.meta.why, "they say the same thing");
     let lines = describe(&v, &m.ops(), true);
-    assert!(lines.contains(&"✎ edit pr-style (content)".to_string()), "{lines:?}");
+    assert!(lines.contains(&"✎ edit pr-style (+1 −1 lines)".to_string()), "{lines:?}");
     assert!(lines.contains(&"✗ delete atomic-prs (its content is in pr-style)".to_string()), "{lines:?}");
     let r = pending.iter().find(|p| p.meta.title == "drop the prefix").unwrap();
     assert_eq!(describe(&v, &r.ops(), true), ["→ rename feedback-concise → concise (same content)"]);
@@ -139,7 +139,7 @@ fn a_rename_and_an_edit_in_one_change_review_as_a_rename_with_edits() {
         assert_eq!((new.body.trim(), new.extra.get("renamed_from").map(String::as_str)), ("Be brief.\nSkip preambles.", Some("feedback-concise")), "{ops:?}");
         let old = v.read_memory("feedback-concise").unwrap();
         assert_eq!((old.body.trim(), old.status(), old.extra.get("into").map(String::as_str)), ("Be brief.", Some("forget"), Some("concise")));
-        assert_eq!(describe(&v, &pending[0].ops(), true), ["→ rename feedback-concise → concise (content)"]);
+        assert_eq!(describe(&v, &pending[0].ops(), true), ["→ rename feedback-concise → concise (+1 −0 lines)"]);
         let diff = v.diff_change(&pending[0], false).unwrap();
         assert!(diff.contains("rename from a/memories/feedback-concise.md") && diff.contains("+Skip preambles."), "{diff}");
         v.approve_change(&pending[0]).unwrap();

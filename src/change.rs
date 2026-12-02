@@ -101,8 +101,18 @@ pub fn describe(vault: &Vault, ops: &[Op], pending: bool) -> Vec<String> {
     };
     let what = |old: &Memory, new: &Memory| {
         let mut what = vec![];
-        if old.body.trim() != new.body.trim() || old.description != new.description || old.kind != new.kind {
-            what.push("content".to_string());
+        let (added, removed) = line_delta(&old.body, &new.body);
+        if added + removed > 0 {
+            what.push(format!("+{added} −{removed} lines"));
+        }
+        for (field, changed) in [
+            ("description", old.description != new.description),
+            ("type", old.kind != new.kind),
+            ("triggers", old.extra.get(crate::trigger::KEY) != new.extra.get(crate::trigger::KEY)),
+        ] {
+            if changed {
+                what.push(field.to_string());
+            }
         }
         if old.visibility() != new.visibility() {
             what.push(format!("seen {} → {}", vis(old), vis(new)));
@@ -116,7 +126,10 @@ pub fn describe(vault: &Vault, ops: &[Op], pending: bool) -> Vec<String> {
         let was = |n: &str| before(n).or_else(|| renamed.get(&slugify(n)).and_then(|o| before(o)));
         lines.push(match op {
             Op::Write(m) => match was(&m.name) {
-                None => format!("+ new {} [{}], seen {}", slugify(&m.name), m.kind, vis(m)),
+                None => {
+                    let n = m.body.trim().lines().count();
+                    format!("+ new {} [{}], {n} line{}, seen {}", slugify(&m.name), m.kind, if n == 1 { "" } else { "s" }, vis(m))
+                }
                 Some(old) => format!("✎ edit {} ({})", slugify(&m.name), what(&old, m)),
             },
             Op::Rename { from, to } => {
@@ -139,6 +152,18 @@ pub fn describe(vault: &Vault, ops: &[Op], pending: bool) -> Vec<String> {
         });
     }
     lines
+}
+
+/// Lines of `new` that `old` doesn't have, and the reverse.
+fn line_delta(old: &str, new: &str) -> (usize, usize) {
+    let mut counts: BTreeMap<&str, i64> = BTreeMap::new();
+    for l in new.trim().lines() {
+        *counts.entry(l.trim_end()).or_default() += 1;
+    }
+    for l in old.trim().lines() {
+        *counts.entry(l.trim_end()).or_default() -= 1;
+    }
+    counts.values().fold((0, 0), |(a, r), n| if *n > 0 { (a + *n as usize, r) } else { (a, r + n.unsigned_abs() as usize) })
 }
 
 /// `describe` lines counted by kind, e.g. "10 renames · 9 deletions (kept in history)": short
@@ -203,6 +228,13 @@ fn subject(line: &str) -> String {
             Some((name, seen)) => format!("{name} → {}", seen.rsplit(" → ").next().unwrap_or_default()),
             None => rest.to_string(),
         },
+        // "edit name (+2 −1 lines)" and "new name [type], 12 lines, seen everywhere": the name and what happens to it.
+        Some('+') => match rest.trim_start_matches("new ").split_once(" [") {
+            Some((name, more)) => format!("{name} ({})", more.split_once("], ").map_or(more, |(_, m)| m)),
+            None => rest.to_string(),
+        },
+        _ if kind(line) == "edit" => rest.trim_start_matches("edit ").to_string(),
+        Some('✗') => rest.trim_start_matches("delete ").replace("(its content is in ", "(now in "),
         _ => rest.split_whitespace().nth(1).unwrap_or_default().to_string(),
     }
 }
@@ -534,19 +566,19 @@ mod tests {
     fn summary_names_memories_and_caps_each_kind() {
         let lines: Vec<String> = [
             "→ rename project-hippo → hippo-overview (edited below)",
-            "✎ edit hippo-overview (content)",
+            "✎ edit hippo-overview (+2 −1 lines, description)",
             "◎ bperf-project: seen everywhere → bperf",
-            "+ new a [feedback], seen everywhere",
-            "+ new b [note], seen hippo",
-            "+ new c [note], seen hippo",
-            "+ new d [note], seen hippo",
+            "+ new a [feedback], 12 lines, seen everywhere",
+            "+ new b [note], 3 lines, seen hippo",
+            "+ new c [note], 1 line, seen hippo",
+            "+ new d [note], 4 lines, seen hippo",
             "✗ delete atomic-prs (its content is in pr-style)",
         ]
         .map(String::from)
         .to_vec();
         assert_eq!(
             super::summary(&lines),
-            "1 rename: project-hippo → hippo-overview · 1 rescope: bperf-project → bperf · 1 edit: hippo-overview · 4 new: a, b, c, +1 · 1 deletion (kept in history): atomic-prs"
+            "1 rename: project-hippo → hippo-overview · 1 rescope: bperf-project → bperf · 1 edit: hippo-overview (+2 −1 lines, description) · 4 new: a (12 lines, seen everywhere), b (3 lines, seen hippo), c (1 line, seen hippo), +1 · 1 deletion (kept in history): atomic-prs (now in pr-style)"
         );
     }
 }
