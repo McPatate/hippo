@@ -113,7 +113,10 @@ pub struct HandoffArgs {
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct RecallArgs {
     /// Memory name (as shown by list_memories).
-    pub name: String,
+    pub name: Option<String>,
+    /// Several memories in one call.
+    #[serde(default)]
+    pub names: Vec<String>,
     /// True when reading for a memory review (`/hippo review`), not to use it: it isn't counted as a use.
     #[serde(default)]
     pub review: bool,
@@ -550,19 +553,32 @@ impl HippoServer {
         self.reply(&vault, receipt, String::new())
     }
 
-    #[tool(title = "🦛 Recall", description = "Read one memory by name.", annotations(read_only_hint = true, open_world_hint = false))]
+    #[tool(
+        title = "🦛 Recall",
+        description = "Read a memory by name (`name`), or several at once (`names`).",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
     async fn recall(&self, Parameters(a): Parameters<RecallArgs>) -> Result<CallToolResult, McpError> {
-        let t = std::time::Instant::now();
         let vault = self.vault()?;
-        let m = self.read_visible(&vault, &a.name)?;
-        let mut d = serde_json::json!({"name": &m.name, "shared": "full text", "ms": t.elapsed().as_millis()});
-        if a.review {
-            d["review"] = true.into();
+        let names: Vec<String> = a.name.into_iter().chain(a.names).collect();
+        if names.is_empty() {
+            return Err(McpError::invalid_params("give `name`, or `names` for several memories", None));
         }
-        self.log(&vault, "recall", d);
-        let from = m.provenance(m.updated().is_none().then(|| vault.last_changed(&m.name)).flatten());
-        let from = if from.is_empty() { String::new() } else { format!(" · {from}") };
-        self.reply(&vault, format!("recalled `{}`{from}", m.name), m.render())
+        let (mut receipts, mut bodies) = (Vec::new(), Vec::new());
+        for name in &names {
+            let t = std::time::Instant::now();
+            let m = self.read_visible(&vault, name)?;
+            let mut d = serde_json::json!({"name": &m.name, "shared": "full text", "ms": t.elapsed().as_millis()});
+            if a.review {
+                d["review"] = true.into();
+            }
+            self.log(&vault, "recall", d);
+            let from = m.provenance(m.updated().is_none().then(|| vault.last_changed(&m.name)).flatten());
+            let from = if from.is_empty() { String::new() } else { format!(" · {from}") };
+            receipts.push(format!("`{}`{from}", m.name));
+            bodies.push(m.render());
+        }
+        self.reply(&vault, format!("recalled {}", receipts.join(", ")), bodies.join("\n\n"))
     }
 
     #[tool(

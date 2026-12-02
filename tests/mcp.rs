@@ -320,3 +320,14 @@ fn an_invalid_batch_is_refused_before_any_dialog() {
     assert!(out.contains("`commit-style` is in two changes: put every op on one memory in the same change"), "{out}");
     assert_eq!(v.git.head_fast().unwrap(), head);
 }
+
+#[test]
+fn recall_reads_several_memories_in_one_call() {
+    let (tmp, v) = setup();
+    let mut c = Client::start(&v, tmp.path(), false);
+    let (_, out) = c.call("recall", json!({"names": ["pr-style", "atomic-prs"], "review": true}), "accept");
+    assert!(out.starts_with("🦛 hippo recalled `pr-style`"), "{out}");
+    assert!(out.contains("name: pr-style") && out.contains("name: atomic-prs"), "{out}");
+    let (_, out) = c.call("recall", json!({"name": "pr-style"}), "accept");
+    assert!(out.contains("name: pr-style") && !out.contains("name: atomic-prs"), "{out}");
+}
