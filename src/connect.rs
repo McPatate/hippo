@@ -350,9 +350,10 @@ fn connect_statusline(pixel: bool) -> Result<String> {
     }
     obj.insert("statusLine".into(), line);
     save_settings(&settings)?;
+    let buddy = if pixel { "set, with your hippo buddy (`--no-pixel` for one plain line)" } else { "set" };
     Ok(match wrapped {
-        Some(_) => "set (wrapping your existing status line)".into(),
-        None => "set".into(),
+        Some(_) => format!("{buddy}, wrapping your existing status line"),
+        None => buddy.into(),
     })
 }
 

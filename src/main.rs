@@ -206,8 +206,11 @@ enum Harness {
         /// Don't touch the status line
         #[arg(long)]
         no_statusline: bool,
-        /// Status line with the pixel hippo buddy
+        /// Plain one-line status, without the pixel hippo buddy
         #[arg(long)]
+        no_pixel: bool,
+        /// The pixel hippo buddy is the default now
+        #[arg(long, hide = true)]
         pixel: bool,
     },
     /// pi (MCP + AGENTS.md + session/compaction context extension + footer + skill)
@@ -609,7 +612,7 @@ async fn cmd_init(out: &Out, cli: &Cli, path: Option<PathBuf>, remote: Option<St
         if hippo::connect::mcp_connected() {
             out.say(format!("  {} Claude Code already connected", green("✓")));
         } else if (interactive || yes) && ask("Connect Claude Code? (memory tools, memory instructions, status line)")? {
-            let r = hippo::connect::connect_claude(true, false)?;
+            let r = hippo::connect::connect_claude(true, true)?;
             out.say(format!("  {} Claude Code connected: MCP {} · instructions {} · status line {}", green("✓"), r.mcp, r.instructions, r.statusline));
             connected = Some(r);
         }
@@ -870,8 +873,8 @@ async fn run(cli: &Cli, out: &Out) -> Result<()> {
             }
             Ok(())
         }
-        Cmd::Connect { harness: Harness::Claude { no_statusline, pixel } } => {
-            let r = hippo::connect::connect_claude(!*no_statusline, *pixel)?;
+        Cmd::Connect { harness: Harness::Claude { no_statusline, no_pixel, .. } } => {
+            let r = hippo::connect::connect_claude(!*no_statusline, !*no_pixel)?;
             out.done(json!(r), || {
                 format!(
                     "{} Claude Code connected\n  MCP          {}\n  instructions {}\n  status line  {}\n  file access  {}\n  context      {}\n  skill        {}\n  → Restart Claude Code to load hippo. Undo anytime: `hippo disconnect claude`",
