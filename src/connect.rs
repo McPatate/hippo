@@ -194,45 +194,56 @@ fn save_settings(v: &Value) -> Result<()> {
     crate::util::atomic_write(&p, format!("{}\n", serde_json::to_string_pretty(v)?).as_bytes())
 }
 
-fn is_our_hook(h: &Value) -> bool {
-    h["hooks"].as_array().is_some_and(|hs| hs.iter().any(|c| c["command"].as_str().is_some_and(|c| c.contains(" context") && c.contains("hippo"))))
-}
-
 /// `SessionStart` runs on startup, resume, `/clear` and after a compaction: each time, hippo
 /// collects what Claude's auto memory wrote, then gives the agent the memory index for its folder.
-fn connect_session_start() -> Result<String> {
-    let mut settings = load_settings()?;
-    let obj = settings.as_object_mut().context("settings.json is not a JSON object")?;
-    let list = obj
-        .entry("hooks")
-        .or_insert_with(|| json!({}))
-        .as_object_mut()
-        .context("hooks is not an object")?
-        .entry("SessionStart")
-        .or_insert_with(|| json!([]))
-        .as_array_mut()
-        .context("hooks.SessionStart is not a list")?;
-    let ours = json!({"hooks": [{"type": "command", "command": format!("{} context --claude", sh_quote(&exe()))}]});
-    if list.contains(&ours) {
-        return Ok("already present".into());
-    }
-    list.retain(|h| !is_our_hook(h)); // an older binary path
-    list.push(ours);
-    save_settings(&settings)?;
-    Ok("memory index at session start and after compaction".into())
+/// Before each tool call and on each prompt, `hippo match` pushes the memories whose triggers match.
+const HOOKS: &[(&str, &str)] = &[("SessionStart", "context --claude"), ("PreToolUse", "match --claude"), ("UserPromptSubmit", "match --claude")];
+
+fn is_our_hook(h: &Value) -> bool {
+    let ours = |c: &str| c.contains("hippo") && HOOKS.iter().any(|(_, args)| c.ends_with(args));
+    h["hooks"].as_array().is_some_and(|hs| hs.iter().any(|c| c["command"].as_str().is_some_and(ours)))
 }
 
-fn disconnect_session_start() -> Result<String> {
+fn connect_hooks() -> Result<String> {
+    let mut settings = load_settings()?;
+    let obj = settings.as_object_mut().context("settings.json is not a JSON object")?;
+    let hooks = obj.entry("hooks").or_insert_with(|| json!({})).as_object_mut().context("hooks is not an object")?;
+    let mut changed = false;
+    for (event, args) in HOOKS {
+        let list = hooks.entry(*event).or_insert_with(|| json!([])).as_array_mut().with_context(|| format!("hooks.{event} is not a list"))?;
+        let mut hook = json!({"type": "command", "command": format!("{} {args}", sh_quote(&exe()))});
+        if *event != "SessionStart" {
+            hook["timeout"] = json!(5);
+        }
+        let ours = json!({"hooks": [hook]});
+        if !list.contains(&ours) {
+            list.retain(|h| !is_our_hook(h)); // an older binary path
+            list.push(ours);
+            changed = true;
+        }
+    }
+    if !changed {
+        return Ok("already present".into());
+    }
+    save_settings(&settings)?;
+    Ok("memory index at session start and after compaction; memories pushed when a tool call or prompt matches their triggers".into())
+}
+
+fn disconnect_hooks() -> Result<String> {
     let mut settings = load_settings()?;
     let Some(hooks) = settings.get_mut("hooks").and_then(Value::as_object_mut) else { return Ok("untouched".into()) };
-    let Some(list) = hooks.get_mut("SessionStart").and_then(Value::as_array_mut) else { return Ok("untouched".into()) };
-    let before = list.len();
-    list.retain(|h| !is_our_hook(h));
-    if list.len() == before {
-        return Ok("untouched".into());
+    let mut changed = false;
+    for (event, _) in HOOKS {
+        let Some(list) = hooks.get_mut(*event).and_then(Value::as_array_mut) else { continue };
+        let before = list.len();
+        list.retain(|h| !is_our_hook(h));
+        changed |= list.len() != before;
+        if list.is_empty() {
+            hooks.remove(*event);
+        }
     }
-    if list.is_empty() {
-        hooks.remove("SessionStart");
+    if !changed {
+        return Ok("untouched".into());
     }
     if hooks.is_empty() {
         settings.as_object_mut().unwrap().remove("hooks");
@@ -489,7 +500,7 @@ pub fn connect_claude(statusline: bool, pixel: bool) -> Result<Report> {
         instructions: write_instructions()?,
         statusline: if statusline { connect_statusline(pixel)? } else { "skipped".into() },
         file_access: connect_file_access()?,
-        session_start: connect_session_start()?,
+        session_start: connect_hooks()?,
         skill: connect_skill().unwrap_or_else(|e| format!("failed: {e:#}")),
     })
 }
@@ -500,7 +511,7 @@ pub fn disconnect_claude() -> Result<Report> {
         instructions: remove_instructions()?,
         statusline: disconnect_statusline()?,
         file_access: disconnect_file_access()?,
-        session_start: disconnect_session_start()?,
+        session_start: disconnect_hooks()?,
         skill: disconnect_skill().unwrap_or_else(|e| format!("failed: {e:#}")),
     })
 }

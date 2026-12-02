@@ -64,6 +64,10 @@ fn connect_and_disconnect_round_trip() {
     assert_eq!(keys, ["model", "permissions", "statusLine", "theme", "sandbox", "hooks"], "key order preserved");
     let hook = s["hooks"]["SessionStart"][0]["hooks"][0]["command"].as_str().unwrap();
     assert!(hook.ends_with(" context --claude"), "{hook}");
+    for event in ["PreToolUse", "UserPromptSubmit"] {
+        let hook = &s["hooks"][event][0]["hooks"][0];
+        assert!(hook["command"].as_str().unwrap().ends_with(" match --claude") && hook["timeout"] == 5, "{hook}");
+    }
     let dr = s["sandbox"]["filesystem"]["denyRead"][0].as_str().unwrap();
     assert!(dr.ends_with("hippo-home") && !dr.starts_with("//"), "{dr}");
     let deny: Vec<&str> = s["permissions"]["deny"].as_array().unwrap().iter().filter_map(|v| v.as_str()).collect();
@@ -83,7 +87,9 @@ fn connect_and_disconnect_round_trip() {
     let cmd = s["statusLine"]["command"].as_str().unwrap();
     assert_eq!(cmd.matches("--wrap").count(), 1, "{cmd}");
     assert!(cmd.starts_with("HIPPO_PIXEL=1 "));
-    assert_eq!(s["hooks"]["SessionStart"].as_array().unwrap().len(), 1, "one hook");
+    for event in ["SessionStart", "PreToolUse", "UserPromptSubmit"] {
+        assert_eq!(s["hooks"][event].as_array().unwrap().len(), 1, "one {event} hook");
+    }
     assert_eq!(r.skill, "already set");
 
     // Disconnect restores everything exactly.
