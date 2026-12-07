@@ -13,11 +13,24 @@ use anyhow::{Result, bail};
 use std::io::{BufRead, IsTerminal, Write};
 
 /// Environment variables set by coding agents / AI CLIs when they run commands.
-const AGENT_ENV_VARS: &[&str] =
-    &["AI_AGENT", "CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CODEX_SANDBOX", "CODEX_MANAGED_BY_NPM", "CURSOR_AGENT", "GEMINI_CLI", "AIDER_MODEL", "OPENCODE", "HIPPO_MCP"];
+const AGENT_ENV_VARS: &[&str] = &[
+    "AI_AGENT",
+    "CLAUDECODE",
+    "CLAUDE_CODE_ENTRYPOINT",
+    "CODEX_SANDBOX",
+    "CODEX_MANAGED_BY_NPM",
+    "CURSOR_AGENT",
+    "GEMINI_CLI",
+    "AIDER_MODEL",
+    "OPENCODE",
+    "HIPPO_MCP",
+];
 
 pub fn detected_agent() -> Option<String> {
-    AGENT_ENV_VARS.iter().find(|v| std::env::var_os(v).is_some()).map(|v| v.to_string())
+    AGENT_ENV_VARS
+        .iter()
+        .find(|v| std::env::var_os(v).is_some())
+        .map(|v| v.to_string())
 }
 
 /// Ask a human to type `phrase` to proceed. Fails if called from an agent or non-interactively.
@@ -29,7 +42,9 @@ pub fn require_human(action: &str, why: &str, phrase: &str) -> Result<()> {
         );
     }
     if !std::io::stdin().is_terminal() {
-        bail!("`{action}` needs an interactive terminal to confirm.\n  → Run it yourself in a terminal.");
+        bail!(
+            "`{action}` needs an interactive terminal to confirm.\n  → Run it yourself in a terminal."
+        );
     }
     eprint!("⚠️  `{action}` {why}.\n   Type `{phrase}` to continue: ");
     std::io::stderr().flush()?;

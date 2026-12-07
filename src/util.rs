@@ -10,11 +10,19 @@ use std::path::Path;
 pub fn atomic_write(path: &Path, bytes: &[u8]) -> Result<()> {
     let dir = path.parent().context("path has no parent directory")?;
     fs::create_dir_all(dir)?;
-    let name = path.file_name().context("path has no file name")?.to_string_lossy();
+    let name = path
+        .file_name()
+        .context("path has no file name")?
+        .to_string_lossy();
     let tmp = dir.join(format!(".{name}.tmp-{}", random_hex(6)));
     {
-        let mut f = OpenOptions::new().write(true).create_new(true).open(&tmp).with_context(|| format!("cannot create {}", tmp.display()))?;
-        f.write_all(bytes).with_context(|| format!("cannot write {} (disk full?)", tmp.display()))?;
+        let mut f = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp)
+            .with_context(|| format!("cannot create {}", tmp.display()))?;
+        f.write_all(bytes)
+            .with_context(|| format!("cannot write {} (disk full?)", tmp.display()))?;
         sync_file(&f)?;
     }
     if let Err(e) = fs::rename(&tmp, path) {
@@ -33,7 +41,11 @@ pub fn sync_file(f: &File) -> std::io::Result<()> {
     {
         if std::env::var_os("HIPPO_FULLFSYNC").is_none() {
             use std::os::fd::AsRawFd;
-            return if unsafe { libc::fsync(f.as_raw_fd()) } == 0 { Ok(()) } else { Err(std::io::Error::last_os_error()) };
+            return if unsafe { libc::fsync(f.as_raw_fd()) } == 0 {
+                Ok(())
+            } else {
+                Err(std::io::Error::last_os_error())
+            };
         }
     }
     f.sync_all()

@@ -42,7 +42,13 @@ impl Vault {
                 root.display()
             );
         }
-        let config = VaultConfig { format: FORMAT_VERSION, vault_id: random_hex(8), device_id: random_hex(6), recipient: key.recipient(), remote: None };
+        let config = VaultConfig {
+            format: FORMAT_VERSION,
+            vault_id: random_hex(8),
+            device_id: random_hex(6),
+            recipient: key.recipient(),
+            remote: None,
+        };
         Self::create_layout(root, config, true)
     }
 
@@ -60,7 +66,11 @@ impl Vault {
             atomic_write(&root.join("media").join(".keep"), b"")?;
         }
         config.save(root)?;
-        let v = Self { root: root.to_path_buf(), config, git };
+        let v = Self {
+            root: root.to_path_buf(),
+            config,
+            git,
+        };
         if fresh {
             v.git.commit_all("hippo: create vault")?;
         }
@@ -70,10 +80,17 @@ impl Vault {
     pub fn open(root: &Path) -> Result<Self> {
         let config = VaultConfig::load(root)?;
         if config.format > FORMAT_VERSION {
-            bail!("this vault uses format v{} but this hippo only understands v{FORMAT_VERSION}\n  → Upgrade hippo", config.format);
+            bail!(
+                "this vault uses format v{} but this hippo only understands v{FORMAT_VERSION}\n  → Upgrade hippo",
+                config.format
+            );
         }
         let git = Git::new(root, &config.device_id);
-        Ok(Self { root: root.to_path_buf(), config, git })
+        Ok(Self {
+            root: root.to_path_buf(),
+            config,
+            git,
+        })
     }
 
     pub fn meta_dir(&self) -> PathBuf {
@@ -86,7 +103,11 @@ impl Vault {
 
     /// Exclusive lock on the working tree. Blocks until available.
     pub fn lock(&self) -> Result<VaultLock> {
-        let f = OpenOptions::new().create(true).truncate(false).write(true).open(self.meta_dir().join("vault.lock"))?;
+        let f = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(self.meta_dir().join("vault.lock"))?;
         f.lock().context("cannot lock the vault")?;
         Ok(VaultLock(f))
     }
@@ -111,7 +132,10 @@ impl Vault {
             bail!("no memory named `{name}`\n  → `hippo ls` lists memories");
         }
         let text = fs::read_to_string(&path)?;
-        Ok(Memory::parse(&slugify(name.strip_suffix(".md").unwrap_or(name)), &text))
+        Ok(Memory::parse(
+            &slugify(name.strip_suffix(".md").unwrap_or(name)),
+            &text,
+        ))
     }
 
     pub fn list(&self) -> Result<Vec<Memory>> {
@@ -172,10 +196,20 @@ impl Vault {
                 unresolved.join(", ")
             );
         }
-        let msg = if self.git.merge_in_progress() { format!("{message} (resolve device merge)") } else { message.to_string() };
-        let commit = self.git.commit_all(&crate::safety::with_agent_trailer(&msg))?;
+        let msg = if self.git.merge_in_progress() {
+            format!("{message} (resolve device merge)")
+        } else {
+            message.to_string()
+        };
+        let commit = self
+            .git
+            .commit_all(&crate::safety::with_agent_trailer(&msg))?;
         if let Some(c) = &commit {
-            crate::log::record(&self.root, "commit", serde_json::json!({"message": msg, "commit": &c[..12]}));
+            crate::log::record(
+                &self.root,
+                "commit",
+                serde_json::json!({"message": msg, "commit": &c[..12]}),
+            );
         }
         Ok(commit)
     }
@@ -185,19 +219,32 @@ impl Vault {
     }
 
     /// Commit only `rels` (fast in-process path); full `save_locked` during a device merge.
-    pub(crate) fn commit_paths_locked(&self, rels: &[String], message: &str) -> Result<Option<String>> {
+    pub(crate) fn commit_paths_locked(
+        &self,
+        rels: &[String],
+        message: &str,
+    ) -> Result<Option<String>> {
         if self.git.merge_in_progress() {
             return self.save_locked(message);
         }
-        let commit = self.git.commit_paths(rels, &crate::safety::with_agent_trailer(message))?;
+        let commit = self
+            .git
+            .commit_paths(rels, &crate::safety::with_agent_trailer(message))?;
         if let Some(c) = &commit {
-            crate::log::record(&self.root, "commit", serde_json::json!({"message": message, "commit": &c[..12]}));
+            crate::log::record(
+                &self.root,
+                "commit",
+                serde_json::json!({"message": message, "commit": &c[..12]}),
+            );
         }
         Ok(commit)
     }
 
     pub(crate) fn rel(&self, p: &Path) -> String {
-        p.strip_prefix(&self.root).unwrap_or(p).to_string_lossy().replace('\\', "/")
+        p.strip_prefix(&self.root)
+            .unwrap_or(p)
+            .to_string_lossy()
+            .replace('\\', "/")
     }
 
     /// Write + commit in one go, as the user.
@@ -216,7 +263,13 @@ impl Vault {
         self.write_stamped(m, Some(agent), true, "handoff")
     }
 
-    fn write_stamped(&self, m: &Memory, agent: Option<&str>, settled: bool, verb: &str) -> Result<Option<String>> {
+    fn write_stamped(
+        &self,
+        m: &Memory,
+        agent: Option<&str>,
+        settled: bool,
+        verb: &str,
+    ) -> Result<Option<String>> {
         let _lock = self.lock()?;
         // Compare in the form it is stored in (slug name, normalized body).
         let mut m = Memory::parse("", &m.render());
@@ -242,7 +295,9 @@ impl Vault {
     /// An agent's forget: the memory is hidden from agents and removed once the user approves.
     pub fn request_forget(&self, name: &str, agent: &str) -> Result<bool> {
         let _lock = self.lock()?;
-        let Ok(mut m) = self.read_memory(name) else { return Ok(false) };
+        let Ok(mut m) = self.read_memory(name) else {
+            return Ok(false);
+        };
         m.extra.insert("by".into(), agent.into());
         m.extra.insert("status".into(), "forget".into());
         let rel = self.rel(&self.write_memory(&m)?);
@@ -252,7 +307,11 @@ impl Vault {
 
     /// Memories with an agent change the user hasn't reviewed yet, oldest first.
     pub fn pending_review(&self) -> Result<Vec<Memory>> {
-        let mut out: Vec<Memory> = self.list()?.into_iter().filter(Memory::needs_review).collect();
+        let mut out: Vec<Memory> = self
+            .list()?
+            .into_iter()
+            .filter(Memory::needs_review)
+            .collect();
         out.sort_by_key(|m| m.updated());
         Ok(out)
     }
@@ -302,7 +361,11 @@ impl Vault {
     }
 
     /// Change the project registry under the vault lock (load, `f`, save and commit if changed).
-    pub fn update_registry<T>(&self, message: &str, f: impl FnOnce(&mut crate::project::Registry) -> T) -> Result<T> {
+    pub fn update_registry<T>(
+        &self,
+        message: &str,
+        f: impl FnOnce(&mut crate::project::Registry) -> T,
+    ) -> Result<T> {
         let _lock = self.lock()?;
         let before = crate::project::Registry::load(&self.root)?;
         let mut reg = before.clone();
@@ -317,11 +380,19 @@ impl Vault {
     /// When the memory was last committed (for files without an `updated` field).
     pub fn last_changed(&self, name: &str) -> Option<chrono::DateTime<chrono::Utc>> {
         let rel = self.rel(&self.memory_path(name));
-        let t = self.git.run(["log", "-1", "--format=%ct", "--", &rel]).ok()?;
+        let t = self
+            .git
+            .run(["log", "-1", "--format=%ct", "--", &rel])
+            .ok()?;
         chrono::DateTime::from_timestamp(t.trim().parse().ok()?, 0)
     }
 }
 
 pub fn has_conflict_markers(text: &str) -> bool {
-    text.lines().any(|l| l.starts_with("<<<<<<< ") || l.starts_with(">>>>>>> ") || l == "=======" || l.starts_with("||||||| "))
+    text.lines().any(|l| {
+        l.starts_with("<<<<<<< ")
+            || l.starts_with(">>>>>>> ")
+            || l == "======="
+            || l.starts_with("||||||| ")
+    })
 }

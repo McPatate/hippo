@@ -17,7 +17,9 @@ pub fn hippo_home() -> PathBuf {
     if let Ok(p) = std::env::var("HIPPO_HOME") {
         return PathBuf::from(p);
     }
-    dirs::home_dir().unwrap_or_else(|| PathBuf::from(".")).join(".hippo")
+    dirs::home_dir()
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join(".hippo")
 }
 
 pub fn key_path() -> PathBuf {
@@ -93,14 +95,21 @@ pub enum RemoteConfig {
 
 impl RemoteConfig {
     pub fn parse(s: &str) -> Result<Self> {
-        if let Some(rest) = s.strip_prefix("hf://buckets/").or_else(|| s.strip_prefix("hf://")) {
+        if let Some(rest) = s
+            .strip_prefix("hf://buckets/")
+            .or_else(|| s.strip_prefix("hf://"))
+        {
             return Self::hf(rest);
         }
         if let Some(rest) = s.strip_prefix("file://") {
-            return Ok(Self::Dir { path: PathBuf::from(rest) });
+            return Ok(Self::Dir {
+                path: PathBuf::from(rest),
+            });
         }
         if s.starts_with('/') || s.starts_with('.') || s.starts_with('~') {
-            return Ok(Self::Dir { path: crate::util::expand_tilde(s) });
+            return Ok(Self::Dir {
+                path: crate::util::expand_tilde(s),
+            });
         }
         Self::hf(s)
     }
@@ -108,8 +117,13 @@ impl RemoteConfig {
     fn hf(s: &str) -> Result<Self> {
         let s = s.trim_matches('/');
         let parts: Vec<&str> = s.split('/').collect();
-        anyhow::ensure!(parts.len() == 2 && parts.iter().all(|p| !p.is_empty()), "expected a bucket like `username/hippo`, got `{s}`");
-        Ok(Self::Hf { bucket: s.to_string() })
+        anyhow::ensure!(
+            parts.len() == 2 && parts.iter().all(|p| !p.is_empty()),
+            "expected a bucket like `username/hippo`, got `{s}`"
+        );
+        Ok(Self::Hf {
+            bucket: s.to_string(),
+        })
     }
 
     pub fn display(&self) -> String {

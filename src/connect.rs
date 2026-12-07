@@ -12,15 +12,18 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn start_marker(harness: &str) -> String {
-    format!("<!-- hippo:start (managed by `hippo connect {harness}`; `hippo disconnect {harness}` removes it) -->")
+    format!(
+        "<!-- hippo:start (managed by `hippo connect {harness}`; `hippo disconnect {harness}` removes it) -->"
+    )
 }
 const END: &str = "<!-- hippo:end -->";
 /// The managed instructions: the same for every harness, but for what only one of them has.
 pub(crate) fn instructions(harness: &str) -> String {
     let (auto_memory, review) = match harness {
-        "claude" => {
-            ("- Your own auto memory is collected into hippo at each session start (as drafts the user reviews), so other agents and machines get it too.\n", "/hippo review")
-        }
+        "claude" => (
+            "- Your own auto memory is collected into hippo at each session start (as drafts the user reviews), so other agents and machines get it too.\n",
+            "/hippo review",
+        ),
         _ => ("", "/skill:hippo review"),
     };
     format!(
@@ -51,11 +54,18 @@ pub fn claude_available() -> bool {
 }
 
 pub(crate) fn command_available(command: &str) -> bool {
-    Command::new(command).arg("--version").output().is_ok_and(|o| o.status.success())
+    Command::new(command)
+        .arg("--version")
+        .output()
+        .is_ok_and(|o| o.status.success())
 }
 
 pub(crate) fn exe() -> String {
-    std::env::current_exe().ok().and_then(|p| p.canonicalize().ok()).map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|| "hippo".into())
+    std::env::current_exe()
+        .ok()
+        .and_then(|p| p.canonicalize().ok())
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "hippo".into())
 }
 
 fn sh_quote(s: &str) -> String {
@@ -82,21 +92,34 @@ pub struct Report {
 
 /// Is hippo registered as a user-scope MCP server?
 pub fn mcp_connected() -> bool {
-    Command::new("claude").args(["mcp", "get", "hippo"]).output().is_ok_and(|o| o.status.success() && String::from_utf8_lossy(&o.stdout).contains("User"))
+    Command::new("claude")
+        .args(["mcp", "get", "hippo"])
+        .output()
+        .is_ok_and(|o| o.status.success() && String::from_utf8_lossy(&o.stdout).contains("User"))
 }
 
 fn connect_mcp() -> Result<String> {
     if mcp_connected() {
-        let get = Command::new("claude").args(["mcp", "get", "hippo"]).output()?;
+        let get = Command::new("claude")
+            .args(["mcp", "get", "hippo"])
+            .output()?;
         if String::from_utf8_lossy(&get.stdout).contains(&exe()) {
             return Ok("already connected (user scope)".into());
         }
         // The hippo binary moved (e.g. cargo → prebuilt): re-register at the new path.
-        Command::new("claude").args(["mcp", "remove", "-s", "user", "hippo"]).output()?;
+        Command::new("claude")
+            .args(["mcp", "remove", "-s", "user", "hippo"])
+            .output()?;
     }
-    let out = Command::new("claude").args(["mcp", "add", "-s", "user", "hippo", "--", &exe(), "mcp"]).output().context("could not run `claude`")?;
+    let out = Command::new("claude")
+        .args(["mcp", "add", "-s", "user", "hippo", "--", &exe(), "mcp"])
+        .output()
+        .context("could not run `claude`")?;
     if !out.status.success() {
-        bail!("`claude mcp add` failed: {}", String::from_utf8_lossy(&out.stderr).trim());
+        bail!(
+            "`claude mcp add` failed: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        );
     }
     Ok("added (user scope: every project)".into())
 }
@@ -104,25 +127,49 @@ fn connect_mcp() -> Result<String> {
 fn disconnect_mcp() -> String {
     let mut removed = vec![];
     for scope in ["user", "local"] {
-        let ok = Command::new("claude").args(["mcp", "remove", "-s", scope, "hippo"]).output().is_ok_and(|o| o.status.success());
+        let ok = Command::new("claude")
+            .args(["mcp", "remove", "-s", scope, "hippo"])
+            .output()
+            .is_ok_and(|o| o.status.success());
         if ok {
             removed.push(scope);
         }
     }
-    if removed.is_empty() { "was not registered".into() } else { format!("removed ({} scope)", removed.join(" + ")) }
+    if removed.is_empty() {
+        "was not registered".into()
+    } else {
+        format!("removed ({} scope)", removed.join(" + "))
+    }
 }
 
 fn write_instructions() -> Result<String> {
-    write_instruction_block(&claude_dir().join("CLAUDE.md"), "claude", &instructions("claude"), true)
+    write_instruction_block(
+        &claude_dir().join("CLAUDE.md"),
+        "claude",
+        &instructions("claude"),
+        true,
+    )
 }
 
-pub(crate) fn write_instruction_block(path: &Path, harness: &str, instructions: &str, migrate_legacy: bool) -> Result<String> {
+pub(crate) fn write_instruction_block(
+    path: &Path,
+    harness: &str,
+    instructions: &str,
+    migrate_legacy: bool,
+) -> Result<String> {
     let current = std::fs::read_to_string(path).unwrap_or_default();
     let start = start_marker(harness);
     let block = format!("{start}\n{instructions}\n{END}");
     let (next, what) = if let (Some(s), Some(e)) = (current.find(&start), current.find(END)) {
         let next = format!("{}{block}{}", &current[..s], &current[e + END.len()..]);
-        (next, if current[s..e + END.len()] == block { "already present" } else { "updated" })
+        (
+            next,
+            if current[s..e + END.len()] == block {
+                "already present"
+            } else {
+                "updated"
+            },
+        )
     } else if migrate_legacy && current.starts_with(LEGACY_PREFIX) {
         // Replace the unmarked block an earlier version wrote (it was the whole file).
         (format!("{block}\n"), "migrated to a managed block")
@@ -141,11 +188,17 @@ fn remove_instructions() -> Result<String> {
     remove_instruction_block(&claude_dir().join("CLAUDE.md"), "claude", true)
 }
 
-pub(crate) fn remove_instruction_block(path: &Path, harness: &str, remove_legacy: bool) -> Result<String> {
+pub(crate) fn remove_instruction_block(
+    path: &Path,
+    harness: &str,
+    remove_legacy: bool,
+) -> Result<String> {
     let current = std::fs::read_to_string(path).unwrap_or_default();
     let start = start_marker(harness);
     let next = if let (Some(s), Some(e)) = (current.find(&start), current.find(END)) {
-        format!("{}{}", current[..s].trim_end(), &current[e + END.len()..]).trim().to_string()
+        format!("{}{}", current[..s].trim_end(), &current[e + END.len()..])
+            .trim()
+            .to_string()
     } else if remove_legacy && current.starts_with(LEGACY_PREFIX) {
         String::new()
     } else {
@@ -171,7 +224,8 @@ fn load_settings() -> Result<Value> {
         return Ok(json!({}));
     }
     let text = std::fs::read_to_string(&p)?;
-    serde_json::from_str(&text).with_context(|| format!("{} is not valid JSON — not touching it", p.display()))
+    serde_json::from_str(&text)
+        .with_context(|| format!("{} is not valid JSON — not touching it", p.display()))
 }
 
 fn save_settings(v: &Value) -> Result<()> {
@@ -180,27 +234,47 @@ fn save_settings(v: &Value) -> Result<()> {
     if p.exists() && !backup.exists() {
         std::fs::copy(&p, &backup)?; // one-time safety copy of the original
     }
-    crate::util::atomic_write(&p, format!("{}\n", serde_json::to_string_pretty(v)?).as_bytes())
+    crate::util::atomic_write(
+        &p,
+        format!("{}\n", serde_json::to_string_pretty(v)?).as_bytes(),
+    )
 }
 
 /// `SessionStart` runs on startup, resume, `/clear` and after a compaction: each time, hippo
 /// collects what Claude's auto memory wrote, then gives the agent the memory index for its folder.
 /// Before each tool call and on each prompt, `hippo match` pushes the memories whose triggers match.
-const HOOKS: &[(&str, &str)] = &[("SessionStart", "context --claude"), ("PreToolUse", "match --claude"), ("UserPromptSubmit", "match --claude")];
+const HOOKS: &[(&str, &str)] = &[
+    ("SessionStart", "context --claude"),
+    ("PreToolUse", "match --claude"),
+    ("UserPromptSubmit", "match --claude"),
+];
 
 fn is_our_hook(h: &Value) -> bool {
     let ours = |c: &str| c.contains("hippo") && HOOKS.iter().any(|(_, args)| c.ends_with(args));
-    h["hooks"].as_array().is_some_and(|hs| hs.iter().any(|c| c["command"].as_str().is_some_and(ours)))
+    h["hooks"]
+        .as_array()
+        .is_some_and(|hs| hs.iter().any(|c| c["command"].as_str().is_some_and(ours)))
 }
 
 fn connect_hooks() -> Result<String> {
     let mut settings = load_settings()?;
-    let obj = settings.as_object_mut().context("settings.json is not a JSON object")?;
-    let hooks = obj.entry("hooks").or_insert_with(|| json!({})).as_object_mut().context("hooks is not an object")?;
+    let obj = settings
+        .as_object_mut()
+        .context("settings.json is not a JSON object")?;
+    let hooks = obj
+        .entry("hooks")
+        .or_insert_with(|| json!({}))
+        .as_object_mut()
+        .context("hooks is not an object")?;
     let mut changed = false;
     for (event, args) in HOOKS {
-        let list = hooks.entry(*event).or_insert_with(|| json!([])).as_array_mut().with_context(|| format!("hooks.{event} is not a list"))?;
-        let mut hook = json!({"type": "command", "command": format!("{} {args}", sh_quote(&exe()))});
+        let list = hooks
+            .entry(*event)
+            .or_insert_with(|| json!([]))
+            .as_array_mut()
+            .with_context(|| format!("hooks.{event} is not a list"))?;
+        let mut hook =
+            json!({"type": "command", "command": format!("{} {args}", sh_quote(&exe()))});
         if *event != "SessionStart" {
             hook["timeout"] = json!(5);
         }
@@ -220,10 +294,14 @@ fn connect_hooks() -> Result<String> {
 
 fn disconnect_hooks() -> Result<String> {
     let mut settings = load_settings()?;
-    let Some(hooks) = settings.get_mut("hooks").and_then(Value::as_object_mut) else { return Ok("untouched".into()) };
+    let Some(hooks) = settings.get_mut("hooks").and_then(Value::as_object_mut) else {
+        return Ok("untouched".into());
+    };
     let mut changed = false;
     for (event, _) in HOOKS {
-        let Some(list) = hooks.get_mut(*event).and_then(Value::as_array_mut) else { continue };
+        let Some(list) = hooks.get_mut(*event).and_then(Value::as_array_mut) else {
+            continue;
+        };
         let before = list.len();
         list.retain(|h| !is_our_hook(h));
         changed |= list.len() != before;
@@ -262,7 +340,10 @@ pub(crate) fn install_skill(path: &Path, skill: &str, invocation: &str) -> Resul
         Ok(t) if t == skill => return Ok("already set".into()),
         Ok(t) if is_our_skill(&t) => "updated",
         _ if path.parent().is_some_and(|d| d.exists()) => {
-            return Ok(format!("skipped: {} exists and isn't hippo's", crate::util::pretty_path(path)));
+            return Ok(format!(
+                "skipped: {} exists and isn't hippo's",
+                crate::util::pretty_path(path)
+            ));
         }
         _ => "added",
     };
@@ -290,7 +371,12 @@ pub(crate) fn install_managed(path: &Path, text: &str, harness: &str) -> Result<
     let what = match std::fs::read_to_string(path) {
         Ok(t) if t == text => return Ok("already set".into()),
         Ok(t) if t.contains(&managed) => "updated",
-        Ok(_) => return Ok(format!("skipped: {} exists and isn't hippo's", crate::util::pretty_path(path))),
+        Ok(_) => {
+            return Ok(format!(
+                "skipped: {} exists and isn't hippo's",
+                crate::util::pretty_path(path)
+            ));
+        }
         Err(_) => "added",
     };
     crate::util::atomic_write(path, text.as_bytes())?;
@@ -312,13 +398,22 @@ fn is_ours(cmd: &str) -> bool {
 
 fn connect_statusline(pixel: bool) -> Result<String> {
     let mut settings = load_settings()?;
-    let obj = settings.as_object_mut().context("settings.json is not a JSON object")?;
+    let obj = settings
+        .as_object_mut()
+        .context("settings.json is not a JSON object")?;
     let existing = obj.get("statusLine").cloned();
-    let prior_cmd = existing.as_ref().and_then(|s| s["command"].as_str()).map(str::to_string);
+    let prior_cmd = existing
+        .as_ref()
+        .and_then(|s| s["command"].as_str())
+        .map(str::to_string);
     // Remember someone else's status line so disconnect can restore it exactly.
     let mut gc = crate::config::GlobalConfig::load()?;
     let wrapped = match &prior_cmd {
-        Some(c) if is_ours(c) => gc.claude_statusline_backup.as_ref().and_then(|b| serde_json::from_str::<Value>(b).ok()).and_then(|v| v["command"].as_str().map(str::to_string)),
+        Some(c) if is_ours(c) => gc
+            .claude_statusline_backup
+            .as_ref()
+            .and_then(|b| serde_json::from_str::<Value>(b).ok())
+            .and_then(|v| v["command"].as_str().map(str::to_string)),
         Some(c) => {
             gc.claude_statusline_backup = Some(serde_json::to_string(existing.as_ref().unwrap())?);
             gc.save()?;
@@ -333,13 +428,18 @@ fn connect_statusline(pixel: bool) -> Result<String> {
     if let Some(w) = &wrapped {
         cmd += &format!(" --wrap {}", sh_quote(w));
     }
-    let mut line = json!({"type": "command", "command": cmd, "refreshInterval": if pixel { 1 } else { 2 }});
+    let mut line =
+        json!({"type": "command", "command": cmd, "refreshInterval": if pixel { 1 } else { 2 }});
     if let Some(p) = existing.as_ref().and_then(|e| e.get("padding")) {
         line["padding"] = p.clone();
     }
     obj.insert("statusLine".into(), line);
     save_settings(&settings)?;
-    let buddy = if pixel { "set, with your hippo buddy (`--no-pixel` for one plain line)" } else { "set" };
+    let buddy = if pixel {
+        "set, with your hippo buddy (`--no-pixel` for one plain line)"
+    } else {
+        "set"
+    };
     Ok(match wrapped {
         Some(_) => format!("{buddy}, wrapping your existing status line"),
         None => buddy.into(),
@@ -348,8 +448,13 @@ fn connect_statusline(pixel: bool) -> Result<String> {
 
 fn disconnect_statusline() -> Result<String> {
     let mut settings = load_settings()?;
-    let Some(obj) = settings.as_object_mut() else { return Ok("untouched".into()) };
-    let ours = obj.get("statusLine").and_then(|s| s["command"].as_str()).is_some_and(is_ours);
+    let Some(obj) = settings.as_object_mut() else {
+        return Ok("untouched".into());
+    };
+    let ours = obj
+        .get("statusLine")
+        .and_then(|s| s["command"].as_str())
+        .is_some_and(is_ours);
     if !ours {
         return Ok("not ours, untouched".into());
     }
@@ -373,7 +478,10 @@ fn disconnect_statusline() -> Result<String> {
 fn guarded_paths() -> Vec<String> {
     let home = dirs::home_dir().unwrap_or_default();
     let mut dirs = vec![crate::config::hippo_home()];
-    if let Some(v) = crate::config::GlobalConfig::load().ok().and_then(|g| g.default_vault) {
+    if let Some(v) = crate::config::GlobalConfig::load()
+        .ok()
+        .and_then(|g| g.default_vault)
+    {
         if !v.starts_with(&dirs[0]) {
             dirs.push(v);
         }
@@ -387,14 +495,26 @@ fn guarded_paths() -> Vec<String> {
 }
 
 fn deny_rules() -> Vec<String> {
-    guarded_paths().iter().flat_map(|p| [format!("Read({p})"), format!("Read({p}/**)"), format!("Edit({p})"), format!("Edit({p}/**)")]).collect()
+    guarded_paths()
+        .iter()
+        .flat_map(|p| {
+            [
+                format!("Read({p})"),
+                format!("Read({p}/**)"),
+                format!("Edit({p})"),
+                format!("Edit({p}/**)"),
+            ]
+        })
+        .collect()
 }
 
 /// Deny Claude's file tools (and the Bash file commands it recognises) access to hippo's files,
 /// so MCP is the only door. Records what it added so disconnect removes exactly that.
 fn connect_file_access() -> Result<String> {
     let mut settings = load_settings()?;
-    let obj = settings.as_object_mut().context("settings.json is not a JSON object")?;
+    let obj = settings
+        .as_object_mut()
+        .context("settings.json is not a JSON object")?;
     let deny = obj
         .entry("permissions")
         .or_insert_with(|| json!({}))
@@ -426,7 +546,11 @@ fn connect_file_access() -> Result<String> {
         .as_array_mut()
         .context("sandbox.filesystem.denyRead is not a list")?;
     for p in guarded_paths() {
-        let p = p.strip_prefix('/').filter(|q| q.starts_with('/')).map(str::to_string).unwrap_or(p); // `//abs` is rule syntax only
+        let p = p
+            .strip_prefix('/')
+            .filter(|q| q.starts_with('/'))
+            .map(str::to_string)
+            .unwrap_or(p); // `//abs` is rule syntax only
         if !deny_read.iter().any(|r| r.as_str() == Some(&p)) {
             deny_read.push(json!(p));
             gc.claude_sandbox_added.push(p);
@@ -434,7 +558,10 @@ fn connect_file_access() -> Result<String> {
     }
     save_settings(&settings)?;
     gc.save()?;
-    Ok("Claude's file tools denied on hippo's files (enable `/sandbox` to also stop scripts)".into())
+    Ok(
+        "Claude's file tools denied on hippo's files (enable `/sandbox` to also stop scripts)"
+            .into(),
+    )
 }
 
 fn disconnect_file_access() -> Result<String> {
@@ -443,9 +570,15 @@ fn disconnect_file_access() -> Result<String> {
         return Ok("untouched".into());
     }
     let mut settings = load_settings()?;
-    if let Some(perms) = settings.get_mut("permissions").and_then(Value::as_object_mut) {
+    if let Some(perms) = settings
+        .get_mut("permissions")
+        .and_then(Value::as_object_mut)
+    {
         if let Some(deny) = perms.get_mut("deny").and_then(Value::as_array_mut) {
-            deny.retain(|r| !r.as_str().is_some_and(|r| gc.claude_deny_added.iter().any(|a| a == r)));
+            deny.retain(|r| {
+                !r.as_str()
+                    .is_some_and(|r| gc.claude_deny_added.iter().any(|a| a == r))
+            });
             if deny.is_empty() {
                 perms.remove("deny");
             }
@@ -480,12 +613,18 @@ fn disconnect_file_access() -> Result<String> {
 
 pub fn connect_claude(statusline: bool, pixel: bool) -> Result<Report> {
     if !claude_available() {
-        bail!("Claude Code CLI (`claude`) not found on PATH\n  → Install Claude Code, or add the MCP server manually: `hippo mcp`");
+        bail!(
+            "Claude Code CLI (`claude`) not found on PATH\n  → Install Claude Code, or add the MCP server manually: `hippo mcp`"
+        );
     }
     Ok(Report {
         mcp: connect_mcp()?,
         instructions: write_instructions()?,
-        statusline: if statusline { connect_statusline(pixel)? } else { "skipped".into() },
+        statusline: if statusline {
+            connect_statusline(pixel)?
+        } else {
+            "skipped".into()
+        },
         file_access: connect_file_access()?,
         session_start: connect_hooks()?,
         skill: connect_skill().unwrap_or_else(|e| format!("failed: {e:#}")),
@@ -494,7 +633,11 @@ pub fn connect_claude(statusline: bool, pixel: bool) -> Result<Report> {
 
 pub fn disconnect_claude() -> Result<Report> {
     Ok(Report {
-        mcp: if claude_available() { disconnect_mcp() } else { "claude CLI not found".into() },
+        mcp: if claude_available() {
+            disconnect_mcp()
+        } else {
+            "claude CLI not found".into()
+        },
         instructions: remove_instructions()?,
         statusline: disconnect_statusline()?,
         file_access: disconnect_file_access()?,

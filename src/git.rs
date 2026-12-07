@@ -46,7 +46,11 @@ pub struct GitOutput {
 
 impl Git {
     pub fn new(dir: impl Into<PathBuf>, device_id: &str) -> Self {
-        Self { dir: dir.into(), author: "hippo".into(), email: format!("{device_id}@hippo.local") }
+        Self {
+            dir: dir.into(),
+            author: "hippo".into(),
+            email: format!("{device_id}@hippo.local"),
+        }
     }
 
     pub fn dir(&self) -> &Path {
@@ -92,8 +96,15 @@ impl Git {
         I: IntoIterator<Item = S>,
         S: AsRef<OsStr>,
     {
-        let args: Vec<String> = args.into_iter().map(|a| a.as_ref().to_string_lossy().into_owned()).collect();
-        let out = self.command().args(&args).output().with_context(|| format!("failed to run git {}", args.join(" ")))?;
+        let args: Vec<String> = args
+            .into_iter()
+            .map(|a| a.as_ref().to_string_lossy().into_owned())
+            .collect();
+        let out = self
+            .command()
+            .args(&args)
+            .output()
+            .with_context(|| format!("failed to run git {}", args.join(" ")))?;
         Ok((args, out))
     }
 
@@ -105,7 +116,11 @@ impl Git {
     {
         let (args, out) = self.exec(args)?;
         if !out.status.success() {
-            bail!("git {} failed: {}", args.join(" "), String::from_utf8_lossy(&out.stderr).trim());
+            bail!(
+                "git {} failed: {}",
+                args.join(" "),
+                String::from_utf8_lossy(&out.stderr).trim()
+            );
         }
         Ok(String::from_utf8_lossy(&out.stdout).into_owned())
     }
@@ -117,7 +132,11 @@ impl Git {
         S: AsRef<OsStr>,
     {
         let (_, out) = self.exec(args)?;
-        Ok(GitOutput { success: out.status.success(), stdout: String::from_utf8_lossy(&out.stdout).into_owned(), stderr: String::from_utf8_lossy(&out.stderr).into_owned() })
+        Ok(GitOutput {
+            success: out.status.success(),
+            stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
+            stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
+        })
     }
 
     pub fn init(&self) -> Result<()> {
@@ -132,7 +151,9 @@ impl Git {
     }
 
     pub fn is_ancestor(&self, ancestor: &str, descendant: &str) -> Result<bool> {
-        Ok(self.try_run(["merge-base", "--is-ancestor", ancestor, descendant])?.success)
+        Ok(self
+            .try_run(["merge-base", "--is-ancestor", ancestor, descendant])?
+            .success)
     }
 
     pub fn update_ref(&self, name: &str, commit: &str) -> Result<()> {
@@ -149,7 +170,8 @@ impl Git {
             let text = format!("{}{}", out.stdout, out.stderr);
             if self.head_fast()?.is_none() {
                 self.run(["commit", "-q", "--allow-empty", "-m", message])?; // very first commit
-            } else if text.contains("nothing to commit") || text.contains("nothing added to commit") {
+            } else if text.contains("nothing to commit") || text.contains("nothing added to commit")
+            {
                 return Ok(None);
             } else {
                 bail!("git commit failed: {}", text.trim());
@@ -185,14 +207,24 @@ impl Git {
             if abs.is_file() {
                 let blob = repo.write_blob(std::fs::read(&abs)?)?.detach();
                 editor.upsert(rel.as_str(), EntryKind::Blob, blob)?;
-                let stat = gix::index::entry::Stat::from_fs(&gix::index::fs::Metadata::from_path_no_follow(&abs)?)?;
-                match index.entry_mut_by_path_and_stage(path, gix::index::entry::Stage::Unconflicted) {
+                let stat = gix::index::entry::Stat::from_fs(
+                    &gix::index::fs::Metadata::from_path_no_follow(&abs)?,
+                )?;
+                match index
+                    .entry_mut_by_path_and_stage(path, gix::index::entry::Stage::Unconflicted)
+                {
                     Some(e) => {
                         e.id = blob;
                         e.stat = stat;
                     }
                     None => {
-                        index.dangerously_push_entry(stat, blob, gix::index::entry::Flags::empty(), gix::index::entry::Mode::FILE, path);
+                        index.dangerously_push_entry(
+                            stat,
+                            blob,
+                            gix::index::entry::Flags::empty(),
+                            gix::index::entry::Mode::FILE,
+                            path,
+                        );
                         index.sort_entries();
                     }
                 }
@@ -205,7 +237,11 @@ impl Git {
         if tree == head_tree {
             return Ok(None);
         }
-        let sig = gix::actor::Signature { name: self.author.as_str().into(), email: self.email.as_str().into(), time: gix::date::Time::now_local_or_utc() };
+        let sig = gix::actor::Signature {
+            name: self.author.as_str().into(),
+            email: self.email.as_str().into(),
+            time: gix::date::Time::now_local_or_utc(),
+        };
         let mut buf = gix::date::parse::TimeBuf::default();
         let sig_ref = sig.to_ref(&mut buf);
         let id = repo.commit_as(sig_ref, sig_ref, "HEAD", message, tree, [head.id])?;
@@ -233,7 +269,11 @@ impl Git {
     /// Paths with unresolved merge conflicts.
     pub fn conflicted_paths(&self) -> Result<Vec<String>> {
         let out = self.run(["diff", "--name-only", "--diff-filter=U"])?;
-        Ok(out.lines().map(str::to_string).filter(|l| !l.is_empty()).collect())
+        Ok(out
+            .lines()
+            .map(str::to_string)
+            .filter(|l| !l.is_empty())
+            .collect())
     }
 
     pub fn merge_in_progress(&self) -> bool {

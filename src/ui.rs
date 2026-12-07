@@ -10,7 +10,11 @@ pub fn color() -> bool {
 }
 
 fn paint(code: &str, s: &str, on: bool) -> String {
-    if on { format!("\x1b[{code}m{s}\x1b[0m") } else { s.to_string() }
+    if on {
+        format!("\x1b[{code}m{s}\x1b[0m")
+    } else {
+        s.to_string()
+    }
 }
 pub fn green(s: &str) -> String {
     paint("32", s, color())
@@ -52,35 +56,95 @@ pub fn status_text(vault: &Vault, s: &Status, colored: bool) -> String {
     // 2. uploaded / 3. verified
     let st = &s.state;
     match (&s.remote, st.uploaded_at) {
-        (None, _) => out.push_str(&format!("  {}\n", c("31", "● backup    not configured — nothing leaves this machine  → `hippo remote set`"))),
+        (None, _) => out.push_str(&format!(
+            "  {}\n",
+            c(
+                "31",
+                "● backup    not configured — nothing leaves this machine  → `hippo remote set`"
+            )
+        )),
         (Some(_), None) => out.push_str(&format!("  {}\n", c("33", "● uploaded  never"))),
-        (Some(_), Some(t)) => {
-            out.push_str(&format!("  {}\n", c(if st.uploaded_seq == st.verified_seq { "32" } else { "33" }, &format!("● uploaded  #{} · {}", st.uploaded_seq, ago(t)))))
-        }
+        (Some(_), Some(t)) => out.push_str(&format!(
+            "  {}\n",
+            c(
+                if st.uploaded_seq == st.verified_seq {
+                    "32"
+                } else {
+                    "33"
+                },
+                &format!("● uploaded  #{} · {}", st.uploaded_seq, ago(t))
+            )
+        )),
     }
     if s.remote.is_some() {
         match st.verified_at {
-            Some(t) => out.push_str(&format!("  {}\n", c("32", &format!("● verified  #{} · {} ✓ recoverable", st.verified_seq, ago(t))))),
-            None => out.push_str(&format!("  {}\n", c("31", "● verified  no verified recovery point yet"))),
+            Some(t) => out.push_str(&format!(
+                "  {}\n",
+                c(
+                    "32",
+                    &format!(
+                        "● verified  #{} · {} ✓ recoverable",
+                        st.verified_seq,
+                        ago(t)
+                    )
+                )
+            )),
+            None => out.push_str(&format!(
+                "  {}\n",
+                c("31", "● verified  no verified recovery point yet")
+            )),
         }
     }
     if let Some(p) = &st.pending {
-        out.push_str(&format!("  {}\n", c("33", &format!("↻ backup #{} interrupted — will resume on next backup", p.seq))));
+        out.push_str(&format!(
+            "  {}\n",
+            c(
+                "33",
+                &format!(
+                    "↻ backup #{} interrupted — will resume on next backup",
+                    p.seq
+                )
+            )
+        ));
     }
     if let Some(e) = &st.last_error {
-        out.push_str(&format!("  {}\n", c("31", &format!("✗ last backup failed: {}", e.lines().next().unwrap_or("")))));
+        out.push_str(&format!(
+            "  {}\n",
+            c(
+                "31",
+                &format!("✗ last backup failed: {}", e.lines().next().unwrap_or(""))
+            )
+        ));
     }
     let secrets = crate::secrets::load_findings(&vault.root);
     if !secrets.is_empty() {
-        out.push_str(&format!("  {}\n", c("31", &format!("⚠ {} possible secret(s) in history — run `hippo scan`", secrets.len()))));
+        out.push_str(&format!(
+            "  {}\n",
+            c(
+                "31",
+                &format!(
+                    "⚠ {} possible secret(s) in history — run `hippo scan`",
+                    secrets.len()
+                )
+            )
+        ));
     }
     if !s.conflicts.is_empty() {
-        out.push_str(&format!("  {}\n", c("31", &format!("⚠ merge conflict in: {}", s.conflicts.join(", ")))));
+        out.push_str(&format!(
+            "  {}\n",
+            c(
+                "31",
+                &format!("⚠ merge conflict in: {}", s.conflicts.join(", "))
+            )
+        ));
     }
     if let Some(r) = &s.remote {
         out.push_str(&c("2", &format!("  remote  {}\n", r.display())));
     }
-    out.push_str(&c("2", &format!("  key     {}\n", pretty_path(&crate::config::key_path()))));
+    out.push_str(&c(
+        "2",
+        &format!("  key     {}\n", pretty_path(&crate::config::key_path())),
+    ));
     out
 }
 

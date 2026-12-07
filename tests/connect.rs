@@ -25,7 +25,8 @@ fn connect_and_disconnect_round_trip() {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(bin.join("claude"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::set_permissions(bin.join("claude"), std::fs::Permissions::from_mode(0o755))
+            .unwrap();
     }
     let settings = r#"{
   "model": "opus",
@@ -48,33 +49,80 @@ fn connect_and_disconnect_round_trip() {
     unsafe {
         std::env::set_var("CLAUDE_CONFIG_DIR", &claude);
         std::env::set_var("HIPPO_HOME", tmp.path().join("hippo-home"));
-        std::env::set_var("PATH", format!("{}:{}", bin.display(), std::env::var("PATH").unwrap()));
+        std::env::set_var(
+            "PATH",
+            format!("{}:{}", bin.display(), std::env::var("PATH").unwrap()),
+        );
     }
 
     let r = hippo::connect::connect_claude(true, false).unwrap();
     assert!(r.mcp.starts_with("added"), "{}", r.mcp);
     assert!(read(&calls).contains("mcp add -s user hippo --"));
     let md = read(&claude.join("CLAUDE.md"));
-    assert!(md.starts_with("# Mine\n\nKeep this.\n") && md.contains("hippo:start") && md.contains("hippo:end"));
+    assert!(
+        md.starts_with("# Mine\n\nKeep this.\n")
+            && md.contains("hippo:start")
+            && md.contains("hippo:end")
+    );
     let s: serde_json::Value = serde_json::from_str(&read(&claude.join("settings.json"))).unwrap();
     let cmd = s["statusLine"]["command"].as_str().unwrap();
-    assert!(cmd.contains("statusline --wrap 'echo '\\''my line'\\'''"), "{cmd}");
+    assert!(
+        cmd.contains("statusline --wrap 'echo '\\''my line'\\'''"),
+        "{cmd}"
+    );
     assert_eq!(s["statusLine"]["padding"], 1);
     let keys: Vec<&String> = s.as_object().unwrap().keys().collect();
-    assert_eq!(keys, ["model", "permissions", "statusLine", "theme", "sandbox", "hooks"], "key order preserved");
-    let hook = s["hooks"]["SessionStart"][0]["hooks"][0]["command"].as_str().unwrap();
+    assert_eq!(
+        keys,
+        [
+            "model",
+            "permissions",
+            "statusLine",
+            "theme",
+            "sandbox",
+            "hooks"
+        ],
+        "key order preserved"
+    );
+    let hook = s["hooks"]["SessionStart"][0]["hooks"][0]["command"]
+        .as_str()
+        .unwrap();
     assert!(hook.ends_with(" context --claude"), "{hook}");
     for event in ["PreToolUse", "UserPromptSubmit"] {
         let hook = &s["hooks"][event][0]["hooks"][0];
-        assert!(hook["command"].as_str().unwrap().ends_with(" match --claude") && hook["timeout"] == 5, "{hook}");
+        assert!(
+            hook["command"]
+                .as_str()
+                .unwrap()
+                .ends_with(" match --claude")
+                && hook["timeout"] == 5,
+            "{hook}"
+        );
     }
     let dr = s["sandbox"]["filesystem"]["denyRead"][0].as_str().unwrap();
     assert!(dr.ends_with("hippo-home") && !dr.starts_with("//"), "{dr}");
-    let deny: Vec<&str> = s["permissions"]["deny"].as_array().unwrap().iter().filter_map(|v| v.as_str()).collect();
+    let deny: Vec<&str> = s["permissions"]["deny"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|v| v.as_str())
+        .collect();
     assert_eq!(deny[0], "Bash(rm -rf:*)", "user rule kept first");
-    assert!(deny.iter().any(|r| r.starts_with("Read(//") && r.ends_with("hippo-home/**)")), "{deny:?}");
-    assert!(deny.iter().any(|r| r.starts_with("Edit(//") && r.ends_with("hippo-home)")), "{deny:?}");
-    assert_eq!(read(&claude.join("settings.json.hippo-backup")), settings, "one-time backup of the original");
+    assert!(
+        deny.iter()
+            .any(|r| r.starts_with("Read(//") && r.ends_with("hippo-home/**)")),
+        "{deny:?}"
+    );
+    assert!(
+        deny.iter()
+            .any(|r| r.starts_with("Edit(//") && r.ends_with("hippo-home)")),
+        "{deny:?}"
+    );
+    assert_eq!(
+        read(&claude.join("settings.json.hippo-backup")),
+        settings,
+        "one-time backup of the original"
+    );
     let skill = claude.join("skills/hippo/SKILL.md");
     assert!(r.skill.starts_with("added"), "{}", r.skill);
     assert_eq!(read(&skill), include_str!("../src/skill.md"));
@@ -82,13 +130,22 @@ fn connect_and_disconnect_round_trip() {
     // Idempotent: no double block, no double wrap.
     let r = hippo::connect::connect_claude(true, true).unwrap();
     assert!(r.mcp.starts_with("already"));
-    assert_eq!(read(&claude.join("CLAUDE.md")).matches("hippo:start").count(), 1);
+    assert_eq!(
+        read(&claude.join("CLAUDE.md"))
+            .matches("hippo:start")
+            .count(),
+        1
+    );
     let s: serde_json::Value = serde_json::from_str(&read(&claude.join("settings.json"))).unwrap();
     let cmd = s["statusLine"]["command"].as_str().unwrap();
     assert_eq!(cmd.matches("--wrap").count(), 1, "{cmd}");
     assert!(cmd.starts_with("HIPPO_PIXEL=1 "));
     for event in ["SessionStart", "PreToolUse", "UserPromptSubmit"] {
-        assert_eq!(s["hooks"][event].as_array().unwrap().len(), 1, "one {event} hook");
+        assert_eq!(
+            s["hooks"][event].as_array().unwrap().len(),
+            1,
+            "one {event} hook"
+        );
     }
     assert_eq!(r.skill, "already set");
 
@@ -107,15 +164,28 @@ fn connect_and_disconnect_round_trip() {
     std::fs::write(&skill, "---\nname: hippo\ndescription: mine\n---\n").unwrap();
     let r = hippo::connect::connect_claude(false, false).unwrap();
     assert!(r.skill.starts_with("skipped"), "{}", r.skill);
-    assert_eq!(hippo::connect::disconnect_claude().unwrap().skill, "untouched");
+    assert_eq!(
+        hippo::connect::disconnect_claude().unwrap().skill,
+        "untouched"
+    );
     assert_eq!(read(&skill), "---\nname: hippo\ndescription: mine\n---\n");
     std::fs::remove_dir_all(claude.join("skills")).unwrap();
 
     // Legacy unmarked block from an early version gets migrated, then removed cleanly.
-    std::fs::write(claude.join("CLAUDE.md"), "# Memory\n\nUse the **hippo** MCP server as long-term memory (old)\n- x\n").unwrap();
+    std::fs::write(
+        claude.join("CLAUDE.md"),
+        "# Memory\n\nUse the **hippo** MCP server as long-term memory (old)\n- x\n",
+    )
+    .unwrap();
     hippo::connect::connect_claude(false, false).unwrap();
     let md = read(&claude.join("CLAUDE.md"));
-    assert!(md.starts_with("<!-- hippo:start") && !md.contains("(old)"), "{md}");
+    assert!(
+        md.starts_with("<!-- hippo:start") && !md.contains("(old)"),
+        "{md}"
+    );
     hippo::connect::disconnect_claude().unwrap();
-    assert!(!claude.join("CLAUDE.md").exists(), "file only held hippo's block");
+    assert!(
+        !claude.join("CLAUDE.md").exists(),
+        "file only held hippo's block"
+    );
 }

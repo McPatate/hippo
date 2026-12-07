@@ -20,7 +20,10 @@ impl Key {
     /// Generate a new key and write it to `path`. Never overwrites an existing key.
     pub fn generate(path: &Path) -> Result<Self> {
         if path.exists() {
-            bail!("a key already exists at {} — refusing to overwrite it", path.display());
+            bail!(
+                "a key already exists at {} — refusing to overwrite it",
+                path.display()
+            );
         }
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
@@ -39,11 +42,16 @@ impl Key {
             use std::os::unix::fs::OpenOptionsExt;
             opts.mode(0o600);
         }
-        let mut f = opts.open(path).with_context(|| format!("cannot create key file {}", path.display()))?;
+        let mut f = opts
+            .open(path)
+            .with_context(|| format!("cannot create key file {}", path.display()))?;
         f.write_all(contents.as_bytes())?;
         f.sync_all()?;
         crate::util::fsync_dir(path.parent().unwrap_or(Path::new(".")));
-        Ok(Self { identity, path: path.to_path_buf() })
+        Ok(Self {
+            identity,
+            path: path.to_path_buf(),
+        })
     }
 
     pub fn load(path: &Path) -> Result<Self> {
@@ -53,9 +61,17 @@ impl Key {
     }
 
     pub fn parse(text: &str, path: &Path) -> Result<Self> {
-        let line = text.lines().map(str::trim).find(|l| l.starts_with("AGE-SECRET-KEY-")).context("no AGE-SECRET-KEY line found in key file")?;
-        let identity = x25519::Identity::from_str(line).map_err(|e| anyhow::anyhow!("invalid key file {}: {e}", path.display()))?;
-        Ok(Self { identity, path: path.to_path_buf() })
+        let line = text
+            .lines()
+            .map(str::trim)
+            .find(|l| l.starts_with("AGE-SECRET-KEY-"))
+            .context("no AGE-SECRET-KEY line found in key file")?;
+        let identity = x25519::Identity::from_str(line)
+            .map_err(|e| anyhow::anyhow!("invalid key file {}: {e}", path.display()))?;
+        Ok(Self {
+            identity,
+            path: path.to_path_buf(),
+        })
     }
 
     pub fn path(&self) -> &Path {
@@ -72,7 +88,8 @@ impl Key {
     }
 
     pub fn decrypt(&self, ciphertext: &[u8]) -> Result<Vec<u8>> {
-        age::decrypt(&self.identity, ciphertext).context("decryption failed: wrong key, or the object is corrupted")
+        age::decrypt(&self.identity, ciphertext)
+            .context("decryption failed: wrong key, or the object is corrupted")
     }
 }
 

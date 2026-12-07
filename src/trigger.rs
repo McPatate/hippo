@@ -23,10 +23,19 @@ const MAX_BODY: usize = 3000;
 const MAX_POINTERS: usize = 2;
 
 /// Tool input that is content being written, not what the agent is reaching for.
-const CONTENT_KEYS: &[&str] = &["content", "new_string", "old_string", "new_source", "prompt"];
+const CONTENT_KEYS: &[&str] = &[
+    "content",
+    "new_string",
+    "old_string",
+    "new_source",
+    "prompt",
+];
 
 pub fn compile(pattern: &str) -> Result<Regex> {
-    let re = regex::RegexBuilder::new(pattern).case_insensitive(true).size_limit(1 << 20).build()?;
+    let re = regex::RegexBuilder::new(pattern)
+        .case_insensitive(true)
+        .size_limit(1 << 20)
+        .build()?;
     if pattern.trim().len() < 3 || re.is_match("") {
         bail!("trigger `{pattern}` would match everything");
     }
@@ -35,7 +44,11 @@ pub fn compile(pattern: &str) -> Result<Regex> {
 
 /// One regex from the alternatives an agent gave.
 pub fn join(patterns: &[String]) -> Result<String> {
-    let patterns: Vec<&str> = patterns.iter().map(|p| p.trim()).filter(|p| !p.is_empty()).collect();
+    let patterns: Vec<&str> = patterns
+        .iter()
+        .map(|p| p.trim())
+        .filter(|p| !p.is_empty())
+        .collect();
     for p in &patterns {
         compile(p)?;
     }
@@ -48,7 +61,10 @@ pub fn haystack(hook: &Value) -> String {
         match v {
             Value::String(s) => out.push(s.clone()),
             Value::Array(a) => a.iter().for_each(|v| strings(v, out)),
-            Value::Object(o) => o.iter().filter(|(k, _)| !CONTENT_KEYS.contains(&k.as_str())).for_each(|(_, v)| strings(v, out)),
+            Value::Object(o) => o
+                .iter()
+                .filter(|(k, _)| !CONTENT_KEYS.contains(&k.as_str()))
+                .for_each(|(_, v)| strings(v, out)),
             _ => {}
         }
     }
@@ -59,7 +75,10 @@ pub fn haystack(hook: &Value) -> String {
 
 /// Approved memories visible in `scope`: what may be pushed.
 pub fn eligible<'a>(memories: &'a [Memory], scope: &Scope) -> Vec<&'a Memory> {
-    memories.iter().filter(|m| !m.needs_review() && m.visible_in(scope)).collect()
+    memories
+        .iter()
+        .filter(|m| !m.needs_review() && m.visible_in(scope))
+        .collect()
 }
 
 /// Memories whose trigger matches `text`, with what matched.
@@ -74,15 +93,22 @@ pub fn fired<'a>(memories: &[&'a Memory], text: &str) -> Vec<(&'a Memory, String
 }
 
 const COMMON: &[&str] = &[
-    "about", "after", "again", "also", "avoid", "before", "being", "could", "does", "doing", "done", "each", "from", "have", "here", "into", "just", "keep", "like", "make",
-    "more", "most", "much", "must", "need", "never", "only", "other", "over", "please", "should", "some", "such", "than", "that", "their", "them", "then", "there", "these",
-    "they", "thing", "this", "those", "want", "what", "when", "where", "which", "while", "will", "with", "without", "would", "your",
+    "about", "after", "again", "also", "avoid", "before", "being", "could", "does", "doing",
+    "done", "each", "from", "have", "here", "into", "just", "keep", "like", "make", "more", "most",
+    "much", "must", "need", "never", "only", "other", "over", "please", "should", "some", "such",
+    "than", "that", "their", "them", "then", "there", "these", "they", "thing", "this", "those",
+    "want", "what", "when", "where", "which", "while", "will", "with", "without", "would", "your",
 ];
 
 fn words(s: &str) -> BTreeSet<String> {
     s.split(|c: char| !c.is_alphanumeric())
         .map(|w| w.to_lowercase())
-        .map(|w| w.strip_suffix('s').filter(|w| w.len() >= 4).map(String::from).unwrap_or(w))
+        .map(|w| {
+            w.strip_suffix('s')
+                .filter(|w| w.len() >= 4)
+                .map(String::from)
+                .unwrap_or(w)
+        })
         .filter(|w| w.chars().count() >= 4 && !COMMON.contains(&w.as_str()))
         .collect()
 }
@@ -93,7 +119,17 @@ pub fn related<'a>(memories: &[&'a Memory], prompt: &str) -> Vec<&'a Memory> {
     if asked.len() < 2 {
         return vec![];
     }
-    let terms: Vec<BTreeSet<String>> = memories.iter().map(|m| words(&format!("{} {} {}", m.name, m.description, m.tags.join(" ")))).collect();
+    let terms: Vec<BTreeSet<String>> = memories
+        .iter()
+        .map(|m| {
+            words(&format!(
+                "{} {} {}",
+                m.name,
+                m.description,
+                m.tags.join(" ")
+            ))
+        })
+        .collect();
     let mut df: BTreeMap<&str, usize> = BTreeMap::new();
     for t in terms.iter().flatten() {
         *df.entry(t).or_default() += 1;
@@ -103,8 +139,19 @@ pub fn related<'a>(memories: &[&'a Memory], prompt: &str) -> Vec<&'a Memory> {
         .iter()
         .zip(&terms)
         .filter_map(|(m, t)| {
-            let shared: Vec<&String> = t.intersection(&asked).filter(|w| df[w.as_str()] <= rare).collect();
-            (shared.len() >= 2).then(|| (shared.iter().map(|w| (n / df[w.as_str()] as f32).ln().max(0.1)).sum(), *m))
+            let shared: Vec<&String> = t
+                .intersection(&asked)
+                .filter(|w| df[w.as_str()] <= rare)
+                .collect();
+            (shared.len() >= 2).then(|| {
+                (
+                    shared
+                        .iter()
+                        .map(|w| (n / df[w.as_str()] as f32).ln().max(0.1))
+                        .sum(),
+                    *m,
+                )
+            })
         })
         .collect();
     scored.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.name.cmp(&b.1.name)));
@@ -119,9 +166,21 @@ pub struct Seen {
 
 impl Seen {
     pub fn load(vault: &crate::vault::Vault, session: &str) -> Self {
-        let session: String = session.chars().filter(|c| c.is_alphanumeric() || *c == '-').take(8).collect();
-        let path = vault.meta_dir().join("pushed").join(if session.is_empty() { "-".into() } else { session });
-        let names = std::fs::read_to_string(&path).unwrap_or_default().lines().map(String::from).collect();
+        let session: String = session
+            .chars()
+            .filter(|c| c.is_alphanumeric() || *c == '-')
+            .take(8)
+            .collect();
+        let path = vault.meta_dir().join("pushed").join(if session.is_empty() {
+            "-".into()
+        } else {
+            session
+        });
+        let names = std::fs::read_to_string(&path)
+            .unwrap_or_default()
+            .lines()
+            .map(String::from)
+            .collect();
         Self { path, names }
     }
 
@@ -137,7 +196,11 @@ impl Seen {
 
     pub fn add(&mut self, push: &Push) {
         let pushed = push.memories.iter().map(|(m, _)| m.name.clone());
-        self.write(pushed.chain(push.pointers.iter().map(|m| format!("?{}", m.name))).collect());
+        self.write(
+            pushed
+                .chain(push.pointers.iter().map(|m| format!("?{}", m.name)))
+                .collect(),
+        );
     }
 
     /// The session's index described these: pointing at them would say it twice.
@@ -150,12 +213,19 @@ impl Seen {
     }
 
     fn write(&mut self, names: Vec<String>) {
-        let new: Vec<String> = names.into_iter().filter(|n| self.names.insert(n.clone())).collect();
+        let new: Vec<String> = names
+            .into_iter()
+            .filter(|n| self.names.insert(n.clone()))
+            .collect();
         if new.is_empty() {
             return;
         }
         let _ = std::fs::create_dir_all(self.path.parent().unwrap());
-        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&self.path) {
+        if let Ok(mut f) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&self.path)
+        {
             let _ = f.write_all(format!("{}\n", new.join("\n")).as_bytes());
         }
     }
@@ -169,8 +239,16 @@ impl Seen {
 /// Drop the lists of sessions that ended long ago.
 pub fn sweep(vault: &crate::vault::Vault) {
     let week = std::time::Duration::from_secs(7 * 24 * 3600);
-    for entry in std::fs::read_dir(vault.meta_dir().join("pushed")).into_iter().flatten().flatten() {
-        if entry.metadata().and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().is_ok_and(|age| age > week)) {
+    for entry in std::fs::read_dir(vault.meta_dir().join("pushed"))
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
+        if entry
+            .metadata()
+            .and_then(|m| m.modified())
+            .is_ok_and(|t| t.elapsed().is_ok_and(|age| age > week))
+        {
             let _ = std::fs::remove_file(entry.path());
         }
     }
@@ -193,7 +271,10 @@ pub fn push<'a>(memories: &[&'a Memory], hook: &Value, seen: &Seen) -> Push<'a> 
     let mut pointers = prompt.map(|p| related(memories, p)).unwrap_or_default();
     pointers.retain(|m| !seen.knows(&m.name) && pushed.iter().all(|(p, _)| p.name != m.name));
     pointers.truncate(MAX_POINTERS);
-    Push { memories: pushed, pointers }
+    Push {
+        memories: pushed,
+        pointers,
+    }
 }
 
 impl Push<'_> {
@@ -219,8 +300,15 @@ impl Push<'_> {
             })
             .collect();
         if !self.pointers.is_empty() {
-            let list: Vec<String> = self.pointers.iter().map(|m| format!("- {} [{}] {}", m.name, m.kind, m.description)).collect();
-            out.push(format!("🦛 hippo: possibly relevant to this request, `recall` them if so:\n{}", list.join("\n")));
+            let list: Vec<String> = self
+                .pointers
+                .iter()
+                .map(|m| format!("- {} [{}] {}", m.name, m.kind, m.description))
+                .collect();
+            out.push(format!(
+                "🦛 hippo: possibly relevant to this request, `recall` them if so:\n{}",
+                list.join("\n")
+            ));
         }
         out.join("\n\n")
     }
@@ -232,7 +320,13 @@ mod tests {
     use serde_json::json;
 
     fn mem(name: &str, description: &str, triggers: Option<&str>) -> Memory {
-        let mut m = Memory { name: name.into(), description: description.into(), kind: "feedback".into(), body: format!("About {name}."), ..Default::default() };
+        let mut m = Memory {
+            name: name.into(),
+            description: description.into(),
+            kind: "feedback".into(),
+            body: format!("About {name}."),
+            ..Default::default()
+        };
         if let Some(t) = triggers {
             m.extra.insert(KEY.into(), t.into());
         }
@@ -241,31 +335,77 @@ mod tests {
 
     #[test]
     fn a_tool_call_fires_the_memory_it_reaches_for() {
-        let ms = [mem("laptop-access", "how to reach the GPU laptop", Some(r"pop-os|192\.168\.1\.157")), mem("secrets", "credentials", Some(r"huggingface/token"))];
+        let ms = [
+            mem(
+                "laptop-access",
+                "how to reach the GPU laptop",
+                Some(r"pop-os|192\.168\.1\.157"),
+            ),
+            mem("secrets", "credentials", Some(r"huggingface/token")),
+        ];
         let all: Vec<&Memory> = ms.iter().collect();
         let hook = json!({"tool_name": "Bash", "tool_input": {"command": "ssh POP-OS nvidia-smi"}});
         let hits = fired(&all, &haystack(&hook));
-        assert_eq!(hits.iter().map(|(m, s)| (m.name.as_str(), s.as_str())).collect::<Vec<_>>(), [("laptop-access", "POP-OS")]);
+        assert_eq!(
+            hits.iter()
+                .map(|(m, s)| (m.name.as_str(), s.as_str()))
+                .collect::<Vec<_>>(),
+            [("laptop-access", "POP-OS")]
+        );
         let written = json!({"tool_name": "Write", "tool_input": {"file_path": "notes.md", "content": "ssh pop-os"}});
-        assert!(fired(&all, &haystack(&written)).is_empty(), "file content is not what the agent reaches for");
+        assert!(
+            fired(&all, &haystack(&written)).is_empty(),
+            "file content is not what the agent reaches for"
+        );
     }
 
     #[test]
     fn triggers_that_match_everything_are_refused() {
-        assert!(compile(".*").is_err() && compile("a|").is_err() && compile("ab").is_err() && compile("(").is_err());
-        assert_eq!(join(&["gh stack".into(), " force-with-lease ".into()]).unwrap(), "gh stack|force-with-lease");
+        assert!(
+            compile(".*").is_err()
+                && compile("a|").is_err()
+                && compile("ab").is_err()
+                && compile("(").is_err()
+        );
+        assert_eq!(
+            join(&["gh stack".into(), " force-with-lease ".into()]).unwrap(),
+            "gh stack|force-with-lease"
+        );
         assert!(join(&["ok-pattern".into(), "x*".into()]).is_err());
     }
 
     #[test]
     fn a_prompt_points_at_memories_sharing_rare_words() {
-        let mut ms: Vec<Memory> = (0..20).map(|i| mem(&format!("rule-{i}"), "how the user wants code written", None)).collect();
-        ms.push(mem("pr-reachability", "when reviewing PRs, check the fix is reachable from real callers", None));
+        let mut ms: Vec<Memory> = (0..20)
+            .map(|i| {
+                mem(
+                    &format!("rule-{i}"),
+                    "how the user wants code written",
+                    None,
+                )
+            })
+            .collect();
+        ms.push(mem(
+            "pr-reachability",
+            "when reviewing PRs, check the fix is reachable from real callers",
+            None,
+        ));
         ms.push(mem("release-notes", "template for release notes", None));
         let all: Vec<&Memory> = ms.iter().collect();
-        let names = |p: &str| related(&all, p).iter().map(|m| m.name.clone()).collect::<Vec<_>>();
-        assert_eq!(names("can you start reviewing whether this is reachable?"), ["pr-reachability"]);
-        assert!(names("write the code the way the user wants").is_empty(), "words most memories share say nothing");
+        let names = |p: &str| {
+            related(&all, p)
+                .iter()
+                .map(|m| m.name.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            names("can you start reviewing whether this is reachable?"),
+            ["pr-reachability"]
+        );
+        assert!(
+            names("write the code the way the user wants").is_empty(),
+            "words most memories share say nothing"
+        );
         assert!(names("yes").is_empty());
     }
 
@@ -274,10 +414,18 @@ mod tests {
         let mut draft = mem("draft", "d", Some("zebra"));
         draft.extra.insert("status".into(), "draft".into());
         let mut other = mem("other", "o", Some("zebra"));
-        other.extra.insert("visibility".into(), "project:elsewhere".into());
+        other
+            .extra
+            .insert("visibility".into(), "project:elsewhere".into());
         let ms = [draft, other, mem("ok", "k", Some("zebra"))];
-        let scope = Scope { dir: "/w".into(), keys: vec!["here".into()] };
-        let names: Vec<&str> = eligible(&ms, &scope).iter().map(|m| m.name.as_str()).collect();
+        let scope = Scope {
+            dir: "/w".into(),
+            keys: vec!["here".into()],
+        };
+        let names: Vec<&str> = eligible(&ms, &scope)
+            .iter()
+            .map(|m| m.name.as_str())
+            .collect();
         assert_eq!(names, ["ok"]);
     }
 }

@@ -39,11 +39,16 @@ fn lorem(i: usize) -> String {
 
 #[tokio::main]
 async fn main() {
-    let n: usize = std::env::var("HIPPO_BENCH_N").ok().and_then(|s| s.parse().ok()).unwrap_or(300);
+    let n: usize = std::env::var("HIPPO_BENCH_N")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(300);
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
     let key = Key::generate(&root.join("key.txt")).unwrap();
-    let rc = RemoteConfig::Dir { path: root.join("bucket") };
+    let rc = RemoteConfig::Dir {
+        path: root.join("bucket"),
+    };
     let remote = Remote::open(&rc).unwrap();
     let mut rows: Vec<(String, String)> = vec![];
     let mut json = serde_json::Map::new();
@@ -56,30 +61,60 @@ async fn main() {
 
     // init
     let (v, d) = time(|| Vault::init(&root.join("vault"), &key).unwrap());
-    rec!("init_ms", format!("{:.1} ms", d.as_secs_f64() * 1e3), (d.as_secs_f64() * 1e3).into());
+    rec!(
+        "init_ms",
+        format!("{:.1} ms", d.as_secs_f64() * 1e3),
+        (d.as_secs_f64() * 1e3).into()
+    );
 
     // remember (write + git commit), N times
     let mut w = vec![];
     for i in 0..n {
-        let m = Memory { name: format!("mem-{i}"), kind: "note".into(), description: format!("memory {i}"), body: lorem(i), ..Default::default() };
+        let m = Memory {
+            name: format!("mem-{i}"),
+            kind: "note".into(),
+            description: format!("memory {i}"),
+            body: lorem(i),
+            ..Default::default()
+        };
         w.push(time(|| v.remember(&m).unwrap()).1);
     }
     let s = Stats(w);
-    rec!("remember_p50_ms", format!("{:.2} ms (p95 {:.2})", s.pct(0.5), s.pct(0.95)), s.pct(0.5).into());
+    rec!(
+        "remember_p50_ms",
+        format!("{:.2} ms (p95 {:.2})", s.pct(0.5), s.pct(0.95)),
+        s.pct(0.5).into()
+    );
     json.insert("remember_p95_ms".into(), s.pct(0.95).into());
 
     // read
-    let r = Stats((0..200).map(|i| time(|| v.read_memory(&format!("mem-{}", i % n)).unwrap()).1).collect());
-    rec!("read_p50_ms", format!("{:.3} ms", r.pct(0.5)), r.pct(0.5).into());
+    let r = Stats(
+        (0..200)
+            .map(|i| time(|| v.read_memory(&format!("mem-{}", i % n)).unwrap()).1)
+            .collect(),
+    );
+    rec!(
+        "read_p50_ms",
+        format!("{:.3} ms", r.pct(0.5)),
+        r.pct(0.5).into()
+    );
 
     // list
     let (_, d) = time(|| v.list().unwrap());
-    rec!("list_ms", format!("{:.1} ms ({n} memories)", d.as_secs_f64() * 1e3), (d.as_secs_f64() * 1e3).into());
+    rec!(
+        "list_ms",
+        format!("{:.1} ms ({n} memories)", d.as_secs_f64() * 1e3),
+        (d.as_secs_f64() * 1e3).into()
+    );
 
     // search: cold (build index) and warm
     let (mut idx, _) = time(|| Index::open(&v.root).unwrap());
     let (_, d) = time(|| idx.refresh(&v.memories_dir()).unwrap());
-    rec!("index_build_ms", format!("{:.1} ms", d.as_secs_f64() * 1e3), (d.as_secs_f64() * 1e3).into());
+    rec!(
+        "index_build_ms",
+        format!("{:.1} ms", d.as_secs_f64() * 1e3),
+        (d.as_secs_f64() * 1e3).into()
+    );
     let q = Stats(
         (0..100)
             .map(|i| {
@@ -91,37 +126,92 @@ async fn main() {
             })
             .collect(),
     );
-    rec!("search_warm_p50_ms", format!("{:.2} ms (incl. refresh check)", q.pct(0.5)), q.pct(0.5).into());
+    rec!(
+        "search_warm_p50_ms",
+        format!("{:.2} ms (incl. refresh check)", q.pct(0.5)),
+        q.pct(0.5).into()
+    );
 
     // backup: full then incremental
     let t = Instant::now();
     let full = backup::backup(&v, &key, &remote).await.unwrap();
     let d = t.elapsed();
-    rec!("backup_full_ms", format!("{:.1} ms ({} KB)", d.as_secs_f64() * 1e3, full.bytes / 1024), (d.as_secs_f64() * 1e3).into());
+    rec!(
+        "backup_full_ms",
+        format!("{:.1} ms ({} KB)", d.as_secs_f64() * 1e3, full.bytes / 1024),
+        (d.as_secs_f64() * 1e3).into()
+    );
     json.insert("backup_full_bytes".into(), full.bytes.into());
 
-    v.remember(&Memory { name: "mem-0".into(), kind: "note".into(), body: "changed".into(), ..Default::default() }).unwrap();
+    v.remember(&Memory {
+        name: "mem-0".into(),
+        kind: "note".into(),
+        body: "changed".into(),
+        ..Default::default()
+    })
+    .unwrap();
     let t = Instant::now();
     let inc = backup::backup(&v, &key, &remote).await.unwrap();
     let d = t.elapsed();
-    rec!("backup_incr_ms", format!("{:.1} ms ({} B)", d.as_secs_f64() * 1e3, inc.bytes), (d.as_secs_f64() * 1e3).into());
+    rec!(
+        "backup_incr_ms",
+        format!("{:.1} ms ({} B)", d.as_secs_f64() * 1e3, inc.bytes),
+        (d.as_secs_f64() * 1e3).into()
+    );
     json.insert("backup_incr_bytes".into(), inc.bytes.into());
 
     let t = Instant::now();
     backup::backup(&v, &key, &remote).await.unwrap();
     let d = t.elapsed();
-    rec!("backup_noop_ms", format!("{:.1} ms", d.as_secs_f64() * 1e3), (d.as_secs_f64() * 1e3).into());
+    rec!(
+        "backup_noop_ms",
+        format!("{:.1} ms", d.as_secs_f64() * 1e3),
+        (d.as_secs_f64() * 1e3).into()
+    );
 
     // restore
     let t = Instant::now();
-    backup::restore(&remote, &rc, &key, &root.join("restored"), RestoreOptions { vault_id: None, device: None }).await.unwrap();
+    backup::restore(
+        &remote,
+        &rc,
+        &key,
+        &root.join("restored"),
+        RestoreOptions {
+            vault_id: None,
+            device: None,
+        },
+    )
+    .await
+    .unwrap();
     let d = t.elapsed();
-    rec!("restore_ms", format!("{:.1} ms", d.as_secs_f64() * 1e3), (d.as_secs_f64() * 1e3).into());
+    rec!(
+        "restore_ms",
+        format!("{:.1} ms", d.as_secs_f64() * 1e3),
+        (d.as_secs_f64() * 1e3).into()
+    );
 
     // CLI cold start (status)
     let bin = env!("CARGO_BIN_EXE_hippo");
-    let c = Stats((0..10).map(|_| time(|| std::process::Command::new(bin).args(["--human", "--vault"]).arg(&v.root).arg("status").output().unwrap()).1).collect());
-    rec!("cli_status_p50_ms", format!("{:.1} ms", c.pct(0.5)), c.pct(0.5).into());
+    let c = Stats(
+        (0..10)
+            .map(|_| {
+                time(|| {
+                    std::process::Command::new(bin)
+                        .args(["--human", "--vault"])
+                        .arg(&v.root)
+                        .arg("status")
+                        .output()
+                        .unwrap()
+                })
+                .1
+            })
+            .collect(),
+    );
+    rec!(
+        "cli_status_p50_ms",
+        format!("{:.1} ms", c.pct(0.5)),
+        c.pct(0.5).into()
+    );
 
     // Optional: real HF bucket
     if let Ok(bucket) = std::env::var("HIPPO_BENCH_BUCKET") {
@@ -132,16 +222,32 @@ async fn main() {
         hv.config.device_id = hippo::util::random_hex(6);
         hv.config.save(&hv.root).unwrap();
         let _ = std::fs::remove_file(hv.root.join(".hippo/state.json"));
-        hv.git.run(["update-ref", "-d", backup::VERIFIED_REF]).unwrap();
+        hv.git
+            .run(["update-ref", "-d", backup::VERIFIED_REF])
+            .unwrap();
         let t = Instant::now();
         let r = backup::backup(&hv, &key, &hr).await.unwrap();
         let d = t.elapsed();
-        rec!("hf_backup_full_ms", format!("{:.0} ms ({} KB)", d.as_secs_f64() * 1e3, r.bytes / 1024), (d.as_secs_f64() * 1e3).into());
-        hv.remember(&Memory { name: "mem-1".into(), kind: "note".into(), body: "changed".into(), ..Default::default() }).unwrap();
+        rec!(
+            "hf_backup_full_ms",
+            format!("{:.0} ms ({} KB)", d.as_secs_f64() * 1e3, r.bytes / 1024),
+            (d.as_secs_f64() * 1e3).into()
+        );
+        hv.remember(&Memory {
+            name: "mem-1".into(),
+            kind: "note".into(),
+            body: "changed".into(),
+            ..Default::default()
+        })
+        .unwrap();
         let t = Instant::now();
         backup::backup(&hv, &key, &hr).await.unwrap();
         let d = t.elapsed();
-        rec!("hf_backup_incr_ms", format!("{:.0} ms", d.as_secs_f64() * 1e3), (d.as_secs_f64() * 1e3).into());
+        rec!(
+            "hf_backup_incr_ms",
+            format!("{:.0} ms", d.as_secs_f64() * 1e3),
+            (d.as_secs_f64() * 1e3).into()
+        );
     }
 
     println!("\n🦛 hippo bench — {n} memories\n");
@@ -153,7 +259,11 @@ async fn main() {
     json.insert("version".into(), env!("CARGO_PKG_VERSION").into());
     use std::io::Write;
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("bench-results.jsonl");
-    let mut f = std::fs::OpenOptions::new().create(true).append(true).open(&path).unwrap();
+    let mut f = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)
+        .unwrap();
     writeln!(f, "{}", serde_json::Value::Object(json)).unwrap();
     println!("\n  → appended to {}", path.display());
 }

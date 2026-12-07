@@ -57,6 +57,9 @@ impl State {
     }
 
     pub fn save(&self, vault: &Path) -> Result<()> {
-        atomic_write(&Self::path(vault), serde_json::to_string_pretty(self)?.as_bytes())
+        atomic_write(
+            &Self::path(vault),
+            serde_json::to_string_pretty(self)?.as_bytes(),
+        )
     }
 }

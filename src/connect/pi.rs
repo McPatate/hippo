@@ -42,26 +42,46 @@ fn load_mcp() -> Result<Value> {
         return Ok(json!({}));
     }
     let text = std::fs::read_to_string(&path)?;
-    serde_json::from_str(&text).with_context(|| format!("{} is not valid JSON — not touching it", path.display()))
+    serde_json::from_str(&text)
+        .with_context(|| format!("{} is not valid JSON — not touching it", path.display()))
 }
 
 fn save_mcp(value: &Value) -> Result<()> {
-    crate::util::atomic_write(&mcp_path(), format!("{}\n", serde_json::to_string_pretty(value)?).as_bytes())
+    crate::util::atomic_write(
+        &mcp_path(),
+        format!("{}\n", serde_json::to_string_pretty(value)?).as_bytes(),
+    )
 }
 
 fn is_ours(value: &Value) -> bool {
-    value["args"].as_array().is_some_and(|a| a.len() == 1 && a[0] == "mcp")
-        && value["command"].as_str().is_some_and(|c| c == super::exe() || std::path::Path::new(c).file_stem().is_some_and(|n| n == "hippo"))
+    value["args"]
+        .as_array()
+        .is_some_and(|a| a.len() == 1 && a[0] == "mcp")
+        && value["command"].as_str().is_some_and(|c| {
+            c == super::exe()
+                || std::path::Path::new(c)
+                    .file_stem()
+                    .is_some_and(|n| n == "hippo")
+        })
 }
 
 pub fn mcp_connected() -> bool {
-    load_mcp().ok().and_then(|v| v["mcpServers"].get("hippo").cloned()).is_some_and(|v| is_ours(&v))
+    load_mcp()
+        .ok()
+        .and_then(|v| v["mcpServers"].get("hippo").cloned())
+        .is_some_and(|v| is_ours(&v))
 }
 
 fn connect_mcp() -> Result<String> {
     let mut doc = load_mcp()?;
-    let root = doc.as_object_mut().context("mcp.json is not a JSON object")?;
-    let servers = root.entry("mcpServers").or_insert_with(|| json!({})).as_object_mut().context("mcpServers is not an object")?;
+    let root = doc
+        .as_object_mut()
+        .context("mcp.json is not a JSON object")?;
+    let servers = root
+        .entry("mcpServers")
+        .or_insert_with(|| json!({}))
+        .as_object_mut()
+        .context("mcpServers is not an object")?;
     let existing = servers.get("hippo").cloned();
     if existing.as_ref() == Some(&desired()) {
         return Ok("already connected (user scope)".into());
@@ -75,26 +95,41 @@ fn connect_mcp() -> Result<String> {
     }
     servers.insert("hippo".into(), desired());
     save_mcp(&doc)?;
-    Ok(if gc.pi_mcp_backup.is_some() { "updated (user scope; previous entry saved)" } else { "added (user scope: every project)" }.into())
+    Ok(if gc.pi_mcp_backup.is_some() {
+        "updated (user scope; previous entry saved)"
+    } else {
+        "added (user scope: every project)"
+    }
+    .into())
 }
 
 fn disconnect_mcp() -> Result<String> {
     let mut doc = load_mcp()?;
-    let Some(servers) = doc.get_mut("mcpServers").and_then(Value::as_object_mut) else { return Ok("was not registered".into()) };
+    let Some(servers) = doc.get_mut("mcpServers").and_then(Value::as_object_mut) else {
+        return Ok("was not registered".into());
+    };
     if !servers.get("hippo").is_some_and(is_ours) {
         return Ok("not ours, untouched".into());
     }
     servers.remove("hippo");
     let mut gc = crate::config::GlobalConfig::load()?;
     let restored = if let Some(old) = gc.pi_mcp_backup.take() {
-        servers.insert("hippo".into(), serde_json::from_str(&old).context("saved pi MCP entry is invalid")?);
+        servers.insert(
+            "hippo".into(),
+            serde_json::from_str(&old).context("saved pi MCP entry is invalid")?,
+        );
         true
     } else {
         false
     };
     save_mcp(&doc)?;
     gc.save()?;
-    Ok(if restored { "removed; restored your previous hippo entry" } else { "removed (user scope)" }.into())
+    Ok(if restored {
+        "removed; restored your previous hippo entry"
+    } else {
+        "removed (user scope)"
+    }
+    .into())
 }
 
 fn extension(pixel: bool) -> String {
@@ -107,7 +142,10 @@ fn extension(pixel: bool) -> String {
 
 /// Claude Code's skill with pi's own way to decide: the survey is the same everywhere.
 pub fn skill() -> String {
-    let (start, end) = (super::SKILL.find("### 1. ").expect("survey heading"), super::SKILL.find("### 2. ").expect("decide heading"));
+    let (start, end) = (
+        super::SKILL.find("### 1. ").expect("survey heading"),
+        super::SKILL.find("### 2. ").expect("decide heading"),
+    );
     SKILL.replace("{{survey}}", &super::SKILL[start..end])
 }
 
@@ -117,13 +155,21 @@ pub fn available() -> bool {
 
 pub fn connect(pixel: bool) -> Result<HarnessReport> {
     if !available() {
-        bail!("pi CLI not found on PATH\n  → Install pi, or add the MCP server manually: `hippo mcp`");
+        bail!(
+            "pi CLI not found on PATH\n  → Install pi, or add the MCP server manually: `hippo mcp`"
+        );
     }
     Ok(HarnessReport {
         mcp: connect_mcp()?,
-        instructions: super::write_instruction_block(&pi_dir().join("AGENTS.md"), "pi", &super::instructions("pi"), false)?,
+        instructions: super::write_instruction_block(
+            &pi_dir().join("AGENTS.md"),
+            "pi",
+            &super::instructions("pi"),
+            false,
+        )?,
         session_start: super::install_managed(&extension_path(), &extension(pixel), "pi")?,
-        skill: super::install_skill(&skill_path(), &skill(), "/skill:hippo review").unwrap_or_else(|e| format!("failed: {e:#}")),
+        skill: super::install_skill(&skill_path(), &skill(), "/skill:hippo review")
+            .unwrap_or_else(|e| format!("failed: {e:#}")),
     })
 }
 

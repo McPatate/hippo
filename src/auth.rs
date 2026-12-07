@@ -42,12 +42,21 @@ struct TokenResponse {
 
 impl From<TokenResponse> for StoredToken {
     fn from(t: TokenResponse) -> Self {
-        Self { access_token: t.access_token, refresh_token: t.refresh_token, expires_at: t.expires_in.map(|s| crate::util::now() + chrono::Duration::seconds(s)), scope: t.scope }
+        Self {
+            access_token: t.access_token,
+            refresh_token: t.refresh_token,
+            expires_at: t
+                .expires_in
+                .map(|s| crate::util::now() + chrono::Duration::seconds(s)),
+            scope: t.scope,
+        }
     }
 }
 
 pub fn client_id() -> Option<String> {
-    std::env::var("HIPPO_HF_CLIENT_ID").ok().or(DEFAULT_CLIENT_ID.map(str::to_string))
+    std::env::var("HIPPO_HF_CLIENT_ID")
+        .ok()
+        .or(DEFAULT_CLIENT_ID.map(str::to_string))
 }
 
 fn scopes() -> String {
@@ -91,7 +100,10 @@ pub fn hf_client() -> Result<hf_hub::HFClient> {
     if std::env::var_os("HF_TOKEN").is_none()
         && let Some(t) = load_token()
     {
-        return hf_hub::HFClient::builder().token(t.access_token).build().context("cannot create Hugging Face client");
+        return hf_hub::HFClient::builder()
+            .token(t.access_token)
+            .build()
+            .context("cannot create Hugging Face client");
     }
     hf_hub::HFClient::new().context("cannot create Hugging Face client")
 }
@@ -106,7 +118,8 @@ pub fn can_open_browser() -> bool {
         return false;
     }
     if cfg!(target_os = "linux") {
-        return std::env::var_os("DISPLAY").is_some() || std::env::var_os("WAYLAND_DISPLAY").is_some();
+        return std::env::var_os("DISPLAY").is_some()
+            || std::env::var_os("WAYLAND_DISPLAY").is_some();
     }
     true
 }
@@ -115,7 +128,9 @@ fn open_browser(url: &str) -> bool {
     let cmd = if cfg!(target_os = "macos") {
         std::process::Command::new("open").arg(url).status()
     } else if cfg!(windows) {
-        std::process::Command::new("cmd").args(["/C", "start", "", url]).status()
+        std::process::Command::new("cmd")
+            .args(["/C", "start", "", url])
+            .status()
     } else {
         std::process::Command::new("xdg-open").arg(url).status()
     };
@@ -124,7 +139,8 @@ fn open_browser(url: &str) -> bool {
 
 /// Browser login with PKCE + loopback callback. `say` prints user-facing lines.
 pub async fn login_browser(say: impl Fn(&str)) -> Result<StoredToken> {
-    let client_id = client_id().context("no OAuth client id configured (set HIPPO_HF_CLIENT_ID)")?;
+    let client_id =
+        client_id().context("no OAuth client id configured (set HIPPO_HF_CLIENT_ID)")?;
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let port = listener.local_addr()?.port();
     let redirect = format!("http://127.0.0.1:{port}/callback");
@@ -146,7 +162,9 @@ pub async fn login_browser(say: impl Fn(&str)) -> Result<StoredToken> {
     }
     say(&format!("If it didn't open, visit:\n  {url}"));
 
-    let code = tokio::time::timeout(Duration::from_secs(300), wait_for_code(&listener, &state)).await.context("timed out waiting for the browser sign-in (5 min)")??;
+    let code = tokio::time::timeout(Duration::from_secs(300), wait_for_code(&listener, &state))
+        .await
+        .context("timed out waiting for the browser sign-in (5 min)")??;
 
     let resp = reqwest::Client::new()
         .post(format!("{HF}/oauth/token"))
@@ -160,7 +178,11 @@ pub async fn login_browser(say: impl Fn(&str)) -> Result<StoredToken> {
         .send()
         .await?;
     if !resp.status().is_success() {
-        bail!("Hugging Face rejected the sign-in: {} {}", resp.status(), resp.text().await.unwrap_or_default());
+        bail!(
+            "Hugging Face rejected the sign-in: {} {}",
+            resp.status(),
+            resp.text().await.unwrap_or_default()
+        );
     }
     let token: StoredToken = resp.json::<TokenResponse>().await?.into();
     save_token(&token)?;
@@ -173,22 +195,38 @@ async fn wait_for_code(listener: &tokio::net::TcpListener, state: &str) -> Resul
     loop {
         let (mut sock, _) = listener.accept().await?;
         let mut buf = vec![0u8; 8192];
-        let n = tokio::time::timeout(Duration::from_secs(5), sock.read(&mut buf)).await.unwrap_or(Ok(0))?;
+        let n = tokio::time::timeout(Duration::from_secs(5), sock.read(&mut buf))
+            .await
+            .unwrap_or(Ok(0))?;
         let req = String::from_utf8_lossy(&buf[..n]);
-        let target = req.lines().next().and_then(|l| l.strip_prefix("GET ")).and_then(|l| l.split(' ').next());
+        let target = req
+            .lines()
+            .next()
+            .and_then(|l| l.strip_prefix("GET "))
+            .and_then(|l| l.split(' ').next());
         let Some(target) = target.filter(|t| t.starts_with("/callback?")) else {
-            let _ = sock.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await;
+            let _ = sock
+                .write_all(
+                    b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                )
+                .await;
             continue;
         };
         let url = reqwest::Url::parse(&format!("http://127.0.0.1{target}"))?;
         let q: std::collections::HashMap<_, _> = url.query_pairs().into_owned().collect();
         let (ok, body) = if q.get("state").map(String::as_str) != Some(state) {
-            (None, "Invalid sign-in request (state mismatch). You can close this tab.")
+            (
+                None,
+                "Invalid sign-in request (state mismatch). You can close this tab.",
+            )
         } else if let Some(err) = q.get("error") {
             let _ = respond(&mut sock, "Sign-in was cancelled. You can close this tab.").await;
             bail!("sign-in failed: {err}");
         } else if let Some(code) = q.get("code") {
-            (Some(code.clone()), "🦛 Signed in to hippo. You can close this tab and return to your terminal.")
+            (
+                Some(code.clone()),
+                "🦛 Signed in to hippo. You can close this tab and return to your terminal.",
+            )
         } else {
             (None, "Missing authorization code. You can close this tab.")
         };
@@ -223,21 +261,43 @@ struct DeviceResponse {
 
 /// Device-code login for SSH / headless machines.
 pub async fn login_device(say: impl Fn(&str)) -> Result<StoredToken> {
-    let client_id = client_id().context("no OAuth client id configured (set HIPPO_HF_CLIENT_ID)")?;
+    let client_id =
+        client_id().context("no OAuth client id configured (set HIPPO_HF_CLIENT_ID)")?;
     let http = reqwest::Client::new();
-    let resp = http.post(format!("{HF}/oauth/device")).form(&[("client_id", client_id.as_str()), ("scope", scopes().as_str())]).send().await?;
+    let resp = http
+        .post(format!("{HF}/oauth/device"))
+        .form(&[
+            ("client_id", client_id.as_str()),
+            ("scope", scopes().as_str()),
+        ])
+        .send()
+        .await?;
     if !resp.status().is_success() {
-        bail!("device sign-in failed: {} {}", resp.status(), resp.text().await.unwrap_or_default());
+        bail!(
+            "device sign-in failed: {} {}",
+            resp.status(),
+            resp.text().await.unwrap_or_default()
+        );
     }
     let d: DeviceResponse = resp.json().await?;
-    say(&format!("On any device, open {}\nand enter the code: {}", d.verification_uri_complete.as_deref().unwrap_or(&d.verification_uri), d.user_code));
+    say(&format!(
+        "On any device, open {}\nand enter the code: {}",
+        d.verification_uri_complete
+            .as_deref()
+            .unwrap_or(&d.verification_uri),
+        d.user_code
+    ));
     let mut interval = d.interval.unwrap_or(5);
     let deadline = std::time::Instant::now() + Duration::from_secs(d.expires_in);
     while std::time::Instant::now() < deadline {
         tokio::time::sleep(Duration::from_secs(interval)).await;
         let r = http
             .post(format!("{HF}/oauth/token"))
-            .form(&[("grant_type", "urn:ietf:params:oauth:grant-type:device_code"), ("device_code", d.device_code.as_str()), ("client_id", client_id.as_str())])
+            .form(&[
+                ("grant_type", "urn:ietf:params:oauth:grant-type:device_code"),
+                ("device_code", d.device_code.as_str()),
+                ("client_id", client_id.as_str()),
+            ])
             .send()
             .await?;
         if r.status().is_success() {

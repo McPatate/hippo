@@ -215,8 +215,12 @@ pub struct DecideArgs {
 }
 
 fn set_triggers(m: &mut Memory, triggers: Option<Vec<String>>) -> Result<(), McpError> {
-    let Some(triggers) = triggers else { return Ok(()) };
-    match crate::trigger::join(&triggers).map_err(|e| McpError::invalid_params(format!("{e:#}"), None))? {
+    let Some(triggers) = triggers else {
+        return Ok(());
+    };
+    match crate::trigger::join(&triggers)
+        .map_err(|e| McpError::invalid_params(format!("{e:#}"), None))?
+    {
         t if t.is_empty() => drop(m.extra.remove(crate::trigger::KEY)),
         t => drop(m.extra.insert(crate::trigger::KEY.into(), t)),
     }
@@ -235,11 +239,21 @@ enum Asked {
 
 /// A dialog with no fields: the user's Accept or Decline is the answer.
 fn dialog(message: String) -> ElicitRequestParams {
-    ElicitRequestParams::FormElicitationParams { meta: None, message, requested_schema: ElicitationSchema::builder().build_unchecked() }
+    ElicitRequestParams::FormElicitationParams {
+        meta: None,
+        message,
+        requested_schema: ElicitationSchema::builder().build_unchecked(),
+    }
 }
 
 fn handle(p: &crate::change::Pending) -> String {
-    p.id.clone().unwrap_or_else(|| p.members.iter().map(|m| m.name.as_str()).collect::<Vec<_>>().join("+"))
+    p.id.clone().unwrap_or_else(|| {
+        p.members
+            .iter()
+            .map(|m| m.name.as_str())
+            .collect::<Vec<_>>()
+            .join("+")
+    })
 }
 
 /// Agents never get to store secrets: memories are sent to model providers.
@@ -248,7 +262,11 @@ fn reject_secrets(vault: &Vault, text: &str) -> Result<(), McpError> {
     if found.is_empty() {
         return Ok(());
     }
-    crate::log::record(&vault.root, "refused", serde_json::json!({"why": "secret", "kind": crate::secrets::describe(&found)}));
+    crate::log::record(
+        &vault.root,
+        "refused",
+        serde_json::json!({"why": "secret", "kind": crate::secrets::describe(&found)}),
+    );
     Err(McpError::invalid_params(
         format!(
             "refused: this looks like it contains a secret ({}). Memories are sent to AI providers, so never store \
@@ -275,14 +293,27 @@ impl HippoServer {
     pub fn new(vault_path: PathBuf, key_path: PathBuf) -> Self {
         let cwd = std::env::current_dir().unwrap_or_default();
         let since = this_second();
-        let mut news = News { head: None, since, known: Default::default() };
+        let mut news = News {
+            head: None,
+            since,
+            known: Default::default(),
+        };
         let scope = match Vault::open(&vault_path) {
             Ok(v) => {
                 news.head = v.git.head_fast().ok().flatten();
-                news.known = v.list().unwrap_or_default().into_iter().filter(|m| m.updated().is_some_and(|t| t >= since)).map(|m| m.name).collect();
+                news.known = v
+                    .list()
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter(|m| m.updated().is_some_and(|t| t >= since))
+                    .map(|m| m.name)
+                    .collect();
                 Scope::here(&v, &cwd)
             }
-            Err(_) => Scope { dir: cwd, keys: vec![] },
+            Err(_) => Scope {
+                dir: cwd,
+                keys: vec![],
+            },
         };
         Self {
             vault_path,
@@ -292,7 +323,10 @@ impl HippoServer {
             greeted: Arc::default(),
             scope: Arc::new(std::sync::RwLock::new(scope)),
             news: Arc::new(std::sync::Mutex::new(news)),
-            session: std::env::var("CLAUDE_CODE_SESSION_ID").ok().and_then(|s| s.get(..8).map(String::from)).unwrap_or_else(|| crate::util::random_hex(4)),
+            session: std::env::var("CLAUDE_CODE_SESSION_ID")
+                .ok()
+                .and_then(|s| s.get(..8).map(String::from))
+                .unwrap_or_else(|| crate::util::random_hex(4)),
             tool_router: Self::tool_router(),
             prompt_router: Self::prompt_router(),
         }
@@ -321,8 +355,13 @@ impl HippoServer {
         let since = (crate::util::now() - chrono::TimeDelta::days(30)).to_rfc3339();
         let mut reads: std::collections::HashMap<String, (usize, usize)> = Default::default();
         for e in crate::log::tail(&vault.root, usize::MAX) {
-            if e["action"] == "recall" && e["review"] != true && e["at"].as_str().is_some_and(|at| at >= since.as_str()) {
-                let r = reads.entry(e["name"].as_str().unwrap_or_default().to_string()).or_default();
+            if e["action"] == "recall"
+                && e["review"] != true
+                && e["at"].as_str().is_some_and(|at| at >= since.as_str())
+            {
+                let r = reads
+                    .entry(e["name"].as_str().unwrap_or_default().to_string())
+                    .or_default();
                 r.0 += 1;
                 r.1 += usize::from(e["pushed"].is_string());
             }
@@ -332,9 +371,21 @@ impl HippoServer {
             .map(|line| {
                 let name = line[2..].split(' ').next().unwrap_or_default();
                 let (n, pushed) = reads.get(name).copied().unwrap_or_default();
-                let pushed = if pushed > 0 { format!(", {pushed} pushed") } else { String::new() };
-                let triggers = vault.read_memory(name).ok().and_then(|m| m.extra.get(crate::trigger::KEY).cloned());
-                format!("{line} · {n} reads in 30 days{pushed} · {}", triggers.map(|t| format!("triggers: `{t}`")).unwrap_or_else(|| "no triggers".into()))
+                let pushed = if pushed > 0 {
+                    format!(", {pushed} pushed")
+                } else {
+                    String::new()
+                };
+                let triggers = vault
+                    .read_memory(name)
+                    .ok()
+                    .and_then(|m| m.extra.get(crate::trigger::KEY).cloned());
+                format!(
+                    "{line} · {n} reads in 30 days{pushed} · {}",
+                    triggers
+                        .map(|t| format!("triggers: `{t}`"))
+                        .unwrap_or_else(|| "no triggers".into())
+                )
             })
             .collect()
     }
@@ -346,7 +397,11 @@ impl HippoServer {
 
     /// A memory this agent may see, or "not found" (never reveals out-of-scope names).
     fn read_visible(&self, vault: &Vault, name: &str) -> Result<Memory, McpError> {
-        vault.read_memory(name).ok().filter(|m| self.visible(m)).ok_or_else(|| McpError::invalid_params(format!("no memory named `{name}`"), None))
+        vault
+            .read_memory(name)
+            .ok()
+            .filter(|m| self.visible(m))
+            .ok_or_else(|| McpError::invalid_params(format!("no memory named `{name}`"), None))
     }
 
     /// The key for a project-scoped write. `None` means this project: its key, created from the
@@ -356,9 +411,20 @@ impl HippoServer {
         if key.is_none() && !scope.keys.is_empty() {
             return Ok(scope.keys[0].clone());
         }
-        if let Some(k) = key.map(crate::memory::slugify).filter(|_| !scope.keys.is_empty()) {
-            let known: Vec<String> = crate::project::Registry::load(&vault.root)?.projects.into_keys().collect();
-            anyhow::ensure!(known.contains(&k), "no project `{k}` (this folder is `{}`); known: {}", scope.keys[0], known.join(", "));
+        if let Some(k) = key
+            .map(crate::memory::slugify)
+            .filter(|_| !scope.keys.is_empty())
+        {
+            let known: Vec<String> = crate::project::Registry::load(&vault.root)?
+                .projects
+                .into_keys()
+                .collect();
+            anyhow::ensure!(
+                known.contains(&k),
+                "no project `{k}` (this folder is `{}`); known: {}",
+                scope.keys[0],
+                known.join(", ")
+            );
         }
         let id = crate::project::Ident::of(&scope.dir);
         let (key, here) = vault.update_registry("projects: link a folder", |reg| match key {
@@ -380,7 +446,11 @@ impl HippoServer {
 
     /// This server's own writes are not news to it.
     fn wrote<S: AsRef<str>>(&self, names: impl IntoIterator<Item = S>) {
-        self.news.lock().unwrap().known.extend(names.into_iter().map(|n| crate::memory::slugify(n.as_ref())));
+        self.news.lock().unwrap().known.extend(
+            names
+                .into_iter()
+                .map(|n| crate::memory::slugify(n.as_ref())),
+        );
     }
 
     /// Rules (`feedback`, `user`) other sessions saved since this one last looked; only when HEAD moved.
@@ -395,7 +465,12 @@ impl HippoServer {
             .list()
             .unwrap_or_default()
             .into_iter()
-            .filter(|m| matches!(m.kind.as_str(), "feedback" | "user") && m.updated().is_some_and(|t| t >= news.since) && !news.known.contains(&m.name) && self.visible(m))
+            .filter(|m| {
+                matches!(m.kind.as_str(), "feedback" | "user")
+                    && m.updated().is_some_and(|t| t >= news.since)
+                    && !news.known.contains(&m.name)
+                    && self.visible(m)
+            })
             .map(|m| m.name)
             .collect();
         news.known.extend(fresh.iter().cloned());
@@ -409,12 +484,20 @@ impl HippoServer {
 
     /// Every reply starts with a one-line receipt (`🦛 hippo …`): harnesses keep it visible in the
     /// transcript after the call collapses. Then the conflict notice (if any), then the body.
-    fn reply(&self, vault: &Vault, receipt: String, body: String) -> Result<CallToolResult, McpError> {
+    fn reply(
+        &self,
+        vault: &Vault,
+        receipt: String,
+        body: String,
+    ) -> Result<CallToolResult, McpError> {
         let conflicts = vault.unresolved_conflicts().map_err(err)?;
         let mut text = format!("🦛 hippo {receipt}");
         let fresh = self.news(vault);
         if !fresh.is_empty() {
-            text += &format!("\n🦛 new since this session started: {}. `recall` them: they may change how you should work.", fresh.join(", "));
+            text += &format!(
+                "\n🦛 new since this session started: {}. `recall` them: they may change how you should work.",
+                fresh.join(", ")
+            );
         }
         if !conflicts.is_empty() {
             text += &format!(
@@ -433,7 +516,11 @@ impl HippoServer {
     }
 
     fn backup_note(&self, vault: &Vault) -> &'static str {
-        if vault.config.remote.is_some() { "encrypted backup queued" } else { "local only (no backup configured)" }
+        if vault.config.remote.is_some() {
+            "encrypted backup queued"
+        } else {
+            "local only (no backup configured)"
+        }
     }
 
     /// Run a backup in the background; coalesce bursts of writes into at most one extra run.
@@ -470,27 +557,56 @@ impl HippoServer {
     #[tool(
         title = "🦛 Remember",
         description = "Save or update a memory about the user. Reusing a name replaces that memory (history is kept). Your writes are drafts until the user approves them.",
-        annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = true, open_world_hint = false)
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
-    async fn remember(&self, Parameters(a): Parameters<RememberArgs>) -> Result<CallToolResult, McpError> {
+    async fn remember(
+        &self,
+        Parameters(a): Parameters<RememberArgs>,
+    ) -> Result<CallToolResult, McpError> {
         let vault = self.vault()?;
         let kind = a.kind.unwrap_or_else(|| "note".into());
         if kind == "handoff" {
-            return Err(McpError::invalid_params("work state for the next session: use the `handoff` tool", None));
+            return Err(McpError::invalid_params(
+                "work state for the next session: use the `handoff` tool",
+                None,
+            ));
         }
         if !KINDS.contains(&kind.as_str()) {
-            return Err(McpError::invalid_params(format!("type must be one of {KINDS:?}"), None));
+            return Err(McpError::invalid_params(
+                format!("type must be one of {KINDS:?}"),
+                None,
+            ));
         }
         let existing = vault.read_memory(&a.name).ok();
-        if existing.as_ref().is_some_and(|m| !m.visible_in(&self.scope.read().unwrap())) {
-            return Err(McpError::invalid_params(format!("the name `{}` is taken outside this project; pick another", a.name), None));
+        if existing
+            .as_ref()
+            .is_some_and(|m| !m.visible_in(&self.scope.read().unwrap()))
+        {
+            return Err(McpError::invalid_params(
+                format!(
+                    "the name `{}` is taken outside this project; pick another",
+                    a.name
+                ),
+                None,
+            ));
         }
         let updated = existing.is_some();
         let m = Memory {
             name: a.name.clone(),
-            description: a.description.or(existing.as_ref().map(|e| e.description.clone())).unwrap_or_default(),
+            description: a
+                .description
+                .or(existing.as_ref().map(|e| e.description.clone()))
+                .unwrap_or_default(),
             kind,
-            tags: a.tags.or(existing.as_ref().map(|e| e.tags.clone())).unwrap_or_default(),
+            tags: a
+                .tags
+                .or(existing.as_ref().map(|e| e.tags.clone()))
+                .unwrap_or_default(),
             extra: existing.map(|e| e.extra).unwrap_or_default(),
             body: a.content,
         };
@@ -504,11 +620,19 @@ impl HippoServer {
                 m.extra.insert("visibility".into(), "private".into());
             }
             Some(v) if v == "project" || (v.starts_with("project:") && v.len() > 8) => {
-                let key = self.project_key(&vault, v.strip_prefix("project:").map(str::trim)).map_err(err)?;
-                m.extra.insert("visibility".into(), format!("project:{key}"));
+                let key = self
+                    .project_key(&vault, v.strip_prefix("project:").map(str::trim))
+                    .map_err(err)?;
+                m.extra
+                    .insert("visibility".into(), format!("project:{key}"));
             }
             Some(v) => {
-                return Err(McpError::invalid_params(format!("visibility `{v}`: use all, private, project (this one) or project:<key>"), None));
+                return Err(McpError::invalid_params(
+                    format!(
+                        "visibility `{v}`: use all, private, project (this one) or project:<key>"
+                    ),
+                    None,
+                ));
             }
         }
         set_triggers(&mut m, a.triggers)?;
@@ -520,9 +644,17 @@ impl HippoServer {
         let receipt = match &commit {
             Some(c) => {
                 let only = m.extra.get("visibility").cloned();
-                self.log(&vault, "remember", serde_json::json!({"name": name, "new": !updated, "visibility": only}));
+                self.log(
+                    &vault,
+                    "remember",
+                    serde_json::json!({"name": name, "new": !updated, "visibility": only}),
+                );
                 self.schedule_backup();
-                let what = if m.description.is_empty() { String::new() } else { format!(" — {}", m.description) };
+                let what = if m.description.is_empty() {
+                    String::new()
+                } else {
+                    format!(" — {}", m.description)
+                };
                 let seen = match only.as_deref().and_then(|v| v.strip_prefix("project:")) {
                     Some(k) => format!(" · only in project {k}"),
                     None if only.is_some() => " · private".into(),
@@ -545,9 +677,17 @@ impl HippoServer {
         title = "🦛 Handoff",
         description = "Save work in flight for the next session in this project (where it stands, next steps) under a short topic. \
                        It replaces the last handoff on that topic and needs no review.",
-        annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = true, open_world_hint = false)
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
-    async fn handoff(&self, Parameters(a): Parameters<HandoffArgs>) -> Result<CallToolResult, McpError> {
+    async fn handoff(
+        &self,
+        Parameters(a): Parameters<HandoffArgs>,
+    ) -> Result<CallToolResult, McpError> {
         let vault = self.vault()?;
         if a.topic.trim().is_empty() {
             return Err(McpError::invalid_params("topic is empty", None));
@@ -555,45 +695,95 @@ impl HippoServer {
         let keys = self.scope.read().unwrap().keys.clone();
         let key = match a.project.as_deref().map(crate::memory::slugify) {
             Some(k) if keys.contains(&k) => k,
-            Some(k) if keys.is_empty() => return Err(McpError::invalid_params(format!("no project `{k}` here: this folder has none yet, leave `project` out"), None)),
-            Some(k) => return Err(McpError::invalid_params(format!("no project `{k}` here; this folder's: {}", keys.join(", ")), None)),
+            Some(k) if keys.is_empty() => {
+                return Err(McpError::invalid_params(
+                    format!("no project `{k}` here: this folder has none yet, leave `project` out"),
+                    None,
+                ));
+            }
+            Some(k) => {
+                return Err(McpError::invalid_params(
+                    format!("no project `{k}` here; this folder's: {}", keys.join(", ")),
+                    None,
+                ));
+            }
             None if keys.len() > 1 => {
-                return Err(McpError::invalid_params(format!("this folder is in several projects ({}): say which with `project`", keys.join(", ")), None));
+                return Err(McpError::invalid_params(
+                    format!(
+                        "this folder is in several projects ({}): say which with `project`",
+                        keys.join(", ")
+                    ),
+                    None,
+                ));
             }
             None => self.project_key(&vault, None).map_err(err)?,
         };
         let topic = crate::memory::slugify(&a.topic);
-        let topic = topic.strip_prefix(&format!("{key}-")).filter(|t| !t.is_empty()).unwrap_or(&topic);
+        let topic = topic
+            .strip_prefix(&format!("{key}-"))
+            .filter(|t| !t.is_empty())
+            .unwrap_or(&topic);
         let name = format!("{key}-handoff-{topic}");
         let existing = vault.read_memory(&name).ok();
         if existing.as_ref().is_some_and(|m| !self.reviewable(m)) {
-            return Err(McpError::invalid_params(format!("the name `{name}` is taken outside this project; pick another topic"), None));
+            return Err(McpError::invalid_params(
+                format!("the name `{name}` is taken outside this project; pick another topic"),
+                None,
+            ));
         }
-        let mut m =
-            Memory { name: name.clone(), description: a.description.unwrap_or_else(|| a.topic.trim().into()), kind: "handoff".into(), body: a.content, ..Default::default() };
-        m.extra.insert("visibility".into(), format!("project:{key}"));
+        let mut m = Memory {
+            name: name.clone(),
+            description: a.description.unwrap_or_else(|| a.topic.trim().into()),
+            kind: "handoff".into(),
+            body: a.content,
+            ..Default::default()
+        };
+        m.extra
+            .insert("visibility".into(), format!("project:{key}"));
         reject_secrets(&vault, &m.render())?;
         let agent = crate::safety::agent_name().unwrap_or_else(|| "agent".into());
         let commit = vault.handoff(&m, &agent).map_err(err)?;
         self.wrote([&name]);
         let receipt = match &commit {
             Some(c) => {
-                self.log(&vault, "handoff", serde_json::json!({"name": name, "new": existing.is_none()}));
+                self.log(
+                    &vault,
+                    "handoff",
+                    serde_json::json!({"name": name, "new": existing.is_none()}),
+                );
                 self.schedule_backup();
-                let replaces = if existing.is_some() { " · replaces the last one on this topic" } else { "" };
-                format!("handoff `{name}` saved · only in project {key}{replaces} · {} · {}", &c[..8], self.backup_note(&vault))
+                let replaces = if existing.is_some() {
+                    " · replaces the last one on this topic"
+                } else {
+                    ""
+                };
+                format!(
+                    "handoff `{name}` saved · only in project {key}{replaces} · {} · {}",
+                    &c[..8],
+                    self.backup_note(&vault)
+                )
             }
             None => format!("handoff `{name}` unchanged"),
         };
         self.reply(&vault, receipt, String::new())
     }
 
-    #[tool(title = "🦛 Recall", description = "Read a memory by name (`name`), or several at once (`names`).", annotations(read_only_hint = true, open_world_hint = false))]
-    async fn recall(&self, Parameters(a): Parameters<RecallArgs>) -> Result<CallToolResult, McpError> {
+    #[tool(
+        title = "🦛 Recall",
+        description = "Read a memory by name (`name`), or several at once (`names`).",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn recall(
+        &self,
+        Parameters(a): Parameters<RecallArgs>,
+    ) -> Result<CallToolResult, McpError> {
         let vault = self.vault()?;
         let names: Vec<String> = a.name.into_iter().chain(a.names).collect();
         if names.is_empty() {
-            return Err(McpError::invalid_params("give `name`, or `names` for several memories", None));
+            return Err(McpError::invalid_params(
+                "give `name`, or `names` for several memories",
+                None,
+            ));
         }
         let (mut receipts, mut bodies) = (Vec::new(), Vec::new());
         for name in &names {
@@ -604,13 +794,26 @@ impl HippoServer {
                 d["review"] = true.into();
             }
             self.log(&vault, "recall", d);
-            let from = m.provenance(m.updated().is_none().then(|| vault.last_changed(&m.name)).flatten());
-            let from = if from.is_empty() { String::new() } else { format!(" · {from}") };
+            let from = m.provenance(
+                m.updated()
+                    .is_none()
+                    .then(|| vault.last_changed(&m.name))
+                    .flatten(),
+            );
+            let from = if from.is_empty() {
+                String::new()
+            } else {
+                format!(" · {from}")
+            };
             crate::trigger::Seen::load(&vault, &self.session).recalled(&m.name);
             receipts.push(format!("`{}`{from}", m.name));
             bodies.push(m.render());
         }
-        self.reply(&vault, format!("recalled {}", receipts.join(", ")), bodies.join("\n\n"))
+        self.reply(
+            &vault,
+            format!("recalled {}", receipts.join(", ")),
+            bodies.join("\n\n"),
+        )
     }
 
     #[tool(
@@ -618,19 +821,46 @@ impl HippoServer {
         description = "List memories (name, type, description). Optionally filter by type.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
-    async fn list_memories(&self, Parameters(a): Parameters<ListArgs>) -> Result<CallToolResult, McpError> {
+    async fn list_memories(
+        &self,
+        Parameters(a): Parameters<ListArgs>,
+    ) -> Result<CallToolResult, McpError> {
         let t = std::time::Instant::now();
         let vault = self.vault()?;
         let list = vault.list().map_err(err)?;
         let lines: Vec<String> = list
             .iter()
             .filter(|m| a.kind.as_ref().is_none_or(|k| &m.kind == k) && self.visible(m))
-            .map(|m| format!("- {} [{}]{} {}", m.name, m.kind, if m.needs_review() { " (unconfirmed)" } else { "" }, m.description))
+            .map(|m| {
+                format!(
+                    "- {} [{}]{} {}",
+                    m.name,
+                    m.kind,
+                    if m.needs_review() {
+                        " (unconfirmed)"
+                    } else {
+                        ""
+                    },
+                    m.description
+                )
+            })
             .collect();
-        let lines = if a.review { self.with_use(&vault, lines) } else { lines };
-        let filter = a.kind.as_ref().map(|k| format!(" ({k})")).unwrap_or_default();
+        let lines = if a.review {
+            self.with_use(&vault, lines)
+        } else {
+            lines
+        };
+        let filter = a
+            .kind
+            .as_ref()
+            .map(|k| format!(" ({k})"))
+            .unwrap_or_default();
         self.log(&vault, "list", serde_json::json!({"count": lines.len(), "shared": "descriptions", "ms": t.elapsed().as_millis()}));
-        self.reply(&vault, format!("listed {} memories{filter}", lines.len()), lines.join("\n"))
+        self.reply(
+            &vault,
+            format!("listed {} memories{filter}", lines.len()),
+            lines.join("\n"),
+        )
     }
 
     #[tool(
@@ -638,15 +868,26 @@ impl HippoServer {
         description = "Full-text search over all memories. Returns names and matching snippets.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
-    async fn search_memories(&self, Parameters(a): Parameters<SearchArgs>) -> Result<CallToolResult, McpError> {
+    async fn search_memories(
+        &self,
+        Parameters(a): Parameters<SearchArgs>,
+    ) -> Result<CallToolResult, McpError> {
         let t = std::time::Instant::now();
         let vault = self.vault()?;
         let mut idx = Index::open(&vault.root).map_err(err)?;
         idx.refresh(&vault.memories_dir()).map_err(err)?;
         let limit = a.limit.unwrap_or(10);
         let found = idx.search(&a.query, limit * 4).map_err(err)?;
-        let elsewhere = self.scope.read().unwrap().elsewhere(found.iter().filter_map(|h| vault.read_memory(&h.name).ok()));
-        let hits: Vec<_> = found.into_iter().filter(|h| vault.read_memory(&h.name).is_ok_and(|m| self.visible(&m))).take(limit).collect();
+        let elsewhere = self
+            .scope
+            .read()
+            .unwrap()
+            .elsewhere(found.iter().filter_map(|h| vault.read_memory(&h.name).ok()));
+        let hits: Vec<_> = found
+            .into_iter()
+            .filter(|h| vault.read_memory(&h.name).is_ok_and(|m| self.visible(&m)))
+            .take(limit)
+            .collect();
         let names: Vec<&str> = hits.iter().take(3).map(|h| h.name.as_str()).collect();
         let snippets = crate::config::GlobalConfig::load().is_ok_and(|g| g.search_snippets);
         self.log(
@@ -662,14 +903,28 @@ impl HippoServer {
         );
         let receipt = match hits.len() {
             0 => format!("searched “{}” → no matches", a.query),
-            n => format!("searched “{}” → {n} match(es): {}{}", a.query, names.join(", "), if n > 3 { ", …" } else { "" }),
+            n => format!(
+                "searched “{}” → {n} match(es): {}{}",
+                a.query,
+                names.join(", "),
+                if n > 3 { ", …" } else { "" }
+            ),
         };
         let body = hits
             .iter()
             .map(|h| {
-                let draft = if vault.read_memory(&h.name).is_ok_and(|m| m.needs_review()) { " (unconfirmed)" } else { "" };
+                let draft = if vault.read_memory(&h.name).is_ok_and(|m| m.needs_review()) {
+                    " (unconfirmed)"
+                } else {
+                    ""
+                };
                 match snippets {
-                    true => format!("- {}{draft} — {}\n  {}", h.name, h.description, h.snippet.replace('\n', " ")),
+                    true => format!(
+                        "- {}{draft} — {}\n  {}",
+                        h.name,
+                        h.description,
+                        h.snippet.replace('\n', " ")
+                    ),
                     false => format!("- {}{draft} — {}", h.name, h.description),
                 }
             })
@@ -685,16 +940,29 @@ impl HippoServer {
     #[tool(
         title = "🦛 Forget",
         description = "Remove a memory. It is hidden from agents right away and deleted once the user approves; history keeps it.",
-        annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = true, open_world_hint = false)
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
-    async fn forget(&self, Parameters(a): Parameters<NameArgs>) -> Result<CallToolResult, McpError> {
+    async fn forget(
+        &self,
+        Parameters(a): Parameters<NameArgs>,
+    ) -> Result<CallToolResult, McpError> {
         let vault = self.vault()?;
         let agent = crate::safety::agent_name().unwrap_or_else(|| "agent".into());
-        let removed = self.read_visible(&vault, &a.name).is_ok() && vault.request_forget(&a.name, &agent).map_err(err)?;
+        let removed = self.read_visible(&vault, &a.name).is_ok()
+            && vault.request_forget(&a.name, &agent).map_err(err)?;
         let receipt = if removed {
             self.log(&vault, "forget", serde_json::json!({"name": a.name}));
             self.schedule_backup();
-            format!("forgot `{}` · removed once you approve (`hippo review`) · {}", a.name, self.backup_note(&vault))
+            format!(
+                "forgot `{}` · removed once you approve (`hippo review`) · {}",
+                a.name,
+                self.backup_note(&vault)
+            )
         } else {
             format!("no memory named `{}`", a.name)
         };
@@ -704,16 +972,32 @@ impl HippoServer {
     #[tool(
         title = "🦛 Resolve memory conflict",
         description = "Resolve a memory merge conflict by writing the final content of a conflicted file.",
-        annotations(read_only_hint = false, destructive_hint = false, open_world_hint = false)
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            open_world_hint = false
+        )
     )]
-    async fn resolve_conflict(&self, Parameters(a): Parameters<ResolveArgs>) -> Result<CallToolResult, McpError> {
+    async fn resolve_conflict(
+        &self,
+        Parameters(a): Parameters<ResolveArgs>,
+    ) -> Result<CallToolResult, McpError> {
         let vault = self.vault()?;
         let conflicts = vault.unresolved_conflicts().map_err(err)?;
         if !conflicts.contains(&a.path) {
-            return Err(McpError::invalid_params(format!("`{}` is not in conflict. Conflicted files: {:?}", a.path, conflicts), None));
+            return Err(McpError::invalid_params(
+                format!(
+                    "`{}` is not in conflict. Conflicted files: {:?}",
+                    a.path, conflicts
+                ),
+                None,
+            ));
         }
         if has_conflict_markers(&a.content) {
-            return Err(McpError::invalid_params("content still contains conflict markers", None));
+            return Err(McpError::invalid_params(
+                "content still contains conflict markers",
+                None,
+            ));
         }
         reject_secrets(&vault, &a.content)?;
         let path = vault.root.join(&a.path);
@@ -722,33 +1006,63 @@ impl HippoServer {
         let receipt = if remaining.is_empty() {
             vault.save("resolve memory merge").map_err(err)?;
             self.schedule_backup();
-            format!("resolved `{}` · all conflicts resolved · {}", a.path, self.backup_note(&vault))
+            format!(
+                "resolved `{}` · all conflicts resolved · {}",
+                a.path,
+                self.backup_note(&vault)
+            )
         } else {
-            format!("resolved `{}` · still conflicted: {}", a.path, remaining.join(", "))
+            format!(
+                "resolved `{}` · still conflicted: {}",
+                a.path,
+                remaining.join(", ")
+            )
         };
         self.reply(&vault, receipt, String::new())
     }
 
     /// Ask the user in a dialog hippo writes itself; the answer comes back to hippo, never
     /// through the model. `key` binds the answer to exactly what was shown.
-    async fn ask(&self, ctx: &RequestContext<RoleServer>, message: String, state: Option<String>, answers: Option<rmcp::model::InputResponses>) -> Asked {
+    async fn ask(
+        &self,
+        ctx: &RequestContext<RoleServer>,
+        message: String,
+        state: Option<String>,
+        answers: Option<rmcp::model::InputResponses>,
+    ) -> Asked {
         use sha2::Digest;
         let key = hex::encode(sha2::Sha256::digest(message.as_bytes()));
-        let new_protocol = ctx.protocol_version().is_some_and(|v| v >= ProtocolVersion::V_2026_07_28);
+        let new_protocol = ctx
+            .protocol_version()
+            .is_some_and(|v| v >= ProtocolVersion::V_2026_07_28);
         if new_protocol {
             if state.as_deref() == Some(key.as_str())
                 && let Some(answer) = answers.and_then(|mut a| a.remove("confirm"))
             {
                 let r: Option<ElicitResult> = serde_json::from_value(answer).ok();
-                return if r.is_some_and(|r| matches!(r.action, ElicitationAction::Accept)) { Asked::Yes } else { Asked::No };
+                return if r.is_some_and(|r| matches!(r.action, ElicitationAction::Accept)) {
+                    Asked::Yes
+                } else {
+                    Asked::No
+                };
             }
-            if ctx.client_capabilities().is_none_or(|c| c.elicitation.is_none()) {
+            if ctx
+                .client_capabilities()
+                .is_none_or(|c| c.elicitation.is_none())
+            {
                 return Asked::Unavailable;
             }
-            let req = InputRequests::from([("confirm".to_string(), InputRequest::Elicitation(ElicitRequest::new(dialog(message))))]);
+            let req = InputRequests::from([(
+                "confirm".to_string(),
+                InputRequest::Elicitation(ElicitRequest::new(dialog(message))),
+            )]);
             return Asked::Pending(InputRequiredResult::new(Some(req), Some(key)));
         }
-        if !ctx.peer.supported_elicitation_modes().contains(&ElicitationMode::Form) {
+        if !ctx
+            .peer
+            .supported_elicitation_modes()
+            .contains(&ElicitationMode::Form)
+        {
             return Asked::Unavailable;
         }
         match ctx.peer.create_elicitation(dialog(message)).await {
@@ -762,20 +1076,38 @@ impl HippoServer {
     }
 
     /// Pending changes reviewable here, and the rest (other projects: only counted, never shown).
-    fn split_pending(&self, vault: &Vault) -> Result<(Vec<crate::change::Pending>, Vec<crate::change::Pending>), McpError> {
+    fn split_pending(
+        &self,
+        vault: &Vault,
+    ) -> Result<(Vec<crate::change::Pending>, Vec<crate::change::Pending>), McpError> {
         let scope = self.scope.read().unwrap().clone();
-        Ok(vault.pending_changes().map_err(err)?.into_iter().partition(|p| p.visible_in(vault, &scope)))
+        Ok(vault
+            .pending_changes()
+            .map_err(err)?
+            .into_iter()
+            .partition(|p| p.visible_in(vault, &scope)))
     }
 
     /// What a dialog asked and what the user answered (the funnel of the review).
-    fn log_dialog(&self, vault: &Vault, tool: &str, message: &str, asked: &Asked, since: std::time::Instant) {
+    fn log_dialog(
+        &self,
+        vault: &Vault,
+        tool: &str,
+        message: &str,
+        asked: &Asked,
+        since: std::time::Instant,
+    ) {
         let answer = match asked {
             Asked::Pending(_) => return,
             Asked::Yes => "yes",
             Asked::No => "no",
             Asked::Unavailable => "unavailable",
         };
-        let summary: Vec<&str> = message.lines().skip(1).filter(|l| !l.starts_with("To see more")).collect();
+        let summary: Vec<&str> = message
+            .lines()
+            .skip(1)
+            .filter(|l| !l.starts_with("To see more"))
+            .collect();
         self.log(vault, "dialog", serde_json::json!({"tool": tool, "summary": summary.join(" | "), "answer": answer, "ms": since.elapsed().as_millis()}));
     }
 
@@ -786,46 +1118,95 @@ impl HippoServer {
 
     /// `renamed`: new name → old name for the renames earlier in this change, so later ops can
     /// use the new name (and a write keeps the memory's type, scope and links).
-    fn to_op(&self, vault: &Vault, op: OpArg, renamed: &mut std::collections::BTreeMap<String, String>) -> Result<crate::change::Op, McpError> {
+    fn to_op(
+        &self,
+        vault: &Vault,
+        op: OpArg,
+        renamed: &mut std::collections::BTreeMap<String, String>,
+    ) -> Result<crate::change::Op, McpError> {
         use crate::change::Op;
         let visibility = |v: &str| -> Result<String, McpError> {
             match v.trim() {
                 "all" | "private" => Ok(v.trim().into()),
-                "project" => Ok(format!("project:{}", self.project_key(vault, None).map_err(err)?)),
+                "project" => Ok(format!(
+                    "project:{}",
+                    self.project_key(vault, None).map_err(err)?
+                )),
                 p if p.starts_with("project:") => {
                     let k = crate::memory::slugify(&p[8..]);
-                    let known = crate::project::Registry::load(&vault.root).map_err(err)?.projects.contains_key(&k);
+                    let known = crate::project::Registry::load(&vault.root)
+                        .map_err(err)?
+                        .projects
+                        .contains_key(&k);
                     if known {
                         Ok(format!("project:{k}"))
                     } else {
-                        Err(McpError::invalid_params(format!("no project `{k}`: the user links it with `hippo project link {k} <dir>`"), None))
+                        Err(McpError::invalid_params(
+                            format!(
+                                "no project `{k}`: the user links it with `hippo project link {k} <dir>`"
+                            ),
+                            None,
+                        ))
                     }
                 }
-                v => Err(McpError::invalid_params(format!("visibility `{v}`: use all, private, project or project:<key>"), None)),
+                v => Err(McpError::invalid_params(
+                    format!("visibility `{v}`: use all, private, project or project:<key>"),
+                    None,
+                )),
             }
         };
-        let current = |n: &str| renamed.get(&crate::memory::slugify(n)).map(|o| (n.to_string(), o.clone()));
+        let current = |n: &str| {
+            renamed
+                .get(&crate::memory::slugify(n))
+                .map(|o| (n.to_string(), o.clone()))
+        };
         let seen = |n: &str| -> Result<Memory, McpError> {
             match current(n) {
-                Some((new, old)) => Ok(Memory { name: crate::memory::slugify(&new), ..self.read_visible(vault, &old)? }),
+                Some((new, old)) => Ok(Memory {
+                    name: crate::memory::slugify(&new),
+                    ..self.read_visible(vault, &old)?
+                }),
                 None => self.read_visible(vault, n),
             }
         };
         Ok(match op {
-            OpArg::Write { name, content, description, kind, tags, visibility: vis, triggers } => {
-                let existing = vault.read_memory(&name).ok().or_else(|| current(&name).and_then(|(_, old)| vault.read_memory(&old).ok()));
+            OpArg::Write {
+                name,
+                content,
+                description,
+                kind,
+                tags,
+                visibility: vis,
+                triggers,
+            } => {
+                let existing = vault
+                    .read_memory(&name)
+                    .ok()
+                    .or_else(|| current(&name).and_then(|(_, old)| vault.read_memory(&old).ok()));
                 if existing.as_ref().is_some_and(|m| !self.reviewable(m)) {
-                    return Err(McpError::invalid_params(format!("the name `{name}` is taken outside this project; pick another"), None));
+                    return Err(McpError::invalid_params(
+                        format!("the name `{name}` is taken outside this project; pick another"),
+                        None,
+                    ));
                 }
-                let kind = kind.or(existing.as_ref().map(|e| e.kind.clone())).unwrap_or_else(|| "note".into());
+                let kind = kind
+                    .or(existing.as_ref().map(|e| e.kind.clone()))
+                    .unwrap_or_else(|| "note".into());
                 if !KINDS.contains(&kind.as_str()) {
-                    return Err(McpError::invalid_params(format!("type must be one of {KINDS:?}"), None));
+                    return Err(McpError::invalid_params(
+                        format!("type must be one of {KINDS:?}"),
+                        None,
+                    ));
                 }
                 let mut m = Memory {
                     name,
-                    description: description.or(existing.as_ref().map(|e| e.description.clone())).unwrap_or_default(),
+                    description: description
+                        .or(existing.as_ref().map(|e| e.description.clone()))
+                        .unwrap_or_default(),
                     kind,
-                    tags: tags.or(existing.as_ref().map(|e| e.tags.clone())).unwrap_or_default(),
+                    tags: tags
+                        .or(existing.as_ref().map(|e| e.tags.clone()))
+                        .unwrap_or_default(),
                     extra: existing.map(|e| e.extra).unwrap_or_default(),
                     body: content,
                 };
@@ -843,8 +1224,17 @@ impl HippoServer {
                 renamed.insert(crate::memory::slugify(&to), from.clone());
                 Op::Rename { from, to }
             }
-            OpArg::Scope { name, visibility: v } => Op::Scope { name: seen(&name)?.name, visibility: visibility(&v)? },
-            OpArg::Remove { name, into } => Op::Remove { name: seen(&name)?.name, into },
+            OpArg::Scope {
+                name,
+                visibility: v,
+            } => Op::Scope {
+                name: seen(&name)?.name,
+                visibility: visibility(&v)?,
+            },
+            OpArg::Remove { name, into } => Op::Remove {
+                name: seen(&name)?.name,
+                into,
+            },
         })
     }
 
@@ -853,7 +1243,12 @@ impl HippoServer {
         description = "Apply changes to the memory that the user agreed to (merge, split, rename, rescope, edit, remove), \
                        grouped as one change per decision. hippo shows the user one dialog listing them all and applies \
                        them only if they say yes. If they decline, nothing changed: ask what they want instead.",
-        annotations(read_only_hint = false, destructive_hint = true, idempotent_hint = false, open_world_hint = false)
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
     )]
     async fn propose_changes(
         &self,
@@ -866,23 +1261,39 @@ impl HippoServer {
         let mut changes = vec![];
         for c in a.changes {
             let mut renamed = Default::default();
-            let ops = c.ops.into_iter().map(|o| self.to_op(&vault, o, &mut renamed)).collect::<Result<Vec<_>, _>>()?;
-            changes.push(crate::change::Change { title: c.title, why: c.why.unwrap_or_default(), ops });
+            let ops = c
+                .ops
+                .into_iter()
+                .map(|o| self.to_op(&vault, o, &mut renamed))
+                .collect::<Result<Vec<_>, _>>()?;
+            changes.push(crate::change::Change {
+                title: c.title,
+                why: c.why.unwrap_or_default(),
+                ops,
+            });
         }
         if changes.is_empty() {
             return Err(McpError::invalid_params("no changes", None));
         }
-        vault.check_changes(&changes).map_err(|e| McpError::invalid_params(format!("{e:#}: nothing was asked or applied"), None))?;
+        vault.check_changes(&changes).map_err(|e| {
+            McpError::invalid_params(format!("{e:#}: nothing was asked or applied"), None)
+        })?;
         self.wrote(changes.iter().flat_map(|c| &c.ops).flat_map(|op| {
             use crate::change::Op;
             match op {
                 Op::Write(m) => vec![m.name.clone()],
                 Op::Rename { from, to } => vec![from.clone(), to.clone()],
                 Op::Scope { name, .. } => vec![name.clone()],
-                Op::Remove { name, into } => [Some(name.clone()), into.clone()].into_iter().flatten().collect(),
+                Op::Remove { name, into } => [Some(name.clone()), into.clone()]
+                    .into_iter()
+                    .flatten()
+                    .collect(),
             }
         }));
-        let lines: Vec<String> = changes.iter().flat_map(|c| crate::change::describe(&vault, &c.ops, false)).collect();
+        let lines: Vec<String> = changes
+            .iter()
+            .flat_map(|c| crate::change::describe(&vault, &c.ops, false))
+            .collect();
         let message = format!(
             "🦛 Apply {} change{} to your memory?\n{}\nTo see more first: decline and ask.",
             changes.len(),
@@ -906,7 +1317,11 @@ impl HippoServer {
             }
         };
         self.schedule_backup();
-        Ok(CallToolResponse::Complete(self.reply(&vault, receipt, String::new())?))
+        Ok(CallToolResponse::Complete(self.reply(
+            &vault,
+            receipt,
+            String::new(),
+        )?))
     }
 
     #[tool(
@@ -921,7 +1336,12 @@ impl HippoServer {
         let (pending, elsewhere) = self.split_pending(&vault)?;
         let mut body = vec![];
         for p in &pending {
-            let mut t = format!("## {} · handle `{}` · by {}\n", p.meta.title, handle(p), p.meta.by);
+            let mut t = format!(
+                "## {} · handle `{}` · by {}\n",
+                p.meta.title,
+                handle(p),
+                p.meta.by
+            );
             if !p.meta.why.is_empty() {
                 t += &format!("why: {}\n", p.meta.why);
             }
@@ -929,10 +1349,23 @@ impl HippoServer {
                 t += &format!("- {l}\n");
             }
             for m in &p.members {
-                let before = vault.approved_version(&m.name).map_err(err)?.map(|t| Memory::parse(&m.name, &t));
+                let before = vault
+                    .approved_version(&m.name)
+                    .map_err(err)?
+                    .map(|t| Memory::parse(&m.name, &t));
                 match (m.status(), before) {
-                    (Some("forget"), _) => t += &format!("\n### {} (to be deleted)\n{}\n", m.name, m.body.trim()),
-                    (_, Some(b)) if b.body.trim() != m.body.trim() => t += &format!("\n### {} before\n{}\n\n### {} after\n{}\n", m.name, b.body.trim(), m.name, m.body.trim()),
+                    (Some("forget"), _) => {
+                        t += &format!("\n### {} (to be deleted)\n{}\n", m.name, m.body.trim())
+                    }
+                    (_, Some(b)) if b.body.trim() != m.body.trim() => {
+                        t += &format!(
+                            "\n### {} before\n{}\n\n### {} after\n{}\n",
+                            m.name,
+                            b.body.trim(),
+                            m.name,
+                            m.body.trim()
+                        )
+                    }
                     (_, Some(_)) => {}
                     (_, None) => t += &format!("\n### {} (new)\n{}\n", m.name, m.body.trim()),
                 }
@@ -941,8 +1374,10 @@ impl HippoServer {
         }
         let mut receipt = format!("{} change(s) waiting for the user", pending.len());
         if !elsewhere.is_empty() {
-            receipt +=
-                &format!("; {} more in other projects (not shown here): `decide_changes` with `elsewhere: true` approves them once the user confirms the counts", elsewhere.len());
+            receipt += &format!(
+                "; {} more in other projects (not shown here): `decide_changes` with `elsewhere: true` approves them once the user confirms the counts",
+                elsewhere.len()
+            );
         }
         self.reply(&vault, receipt, body.join("\n"))
     }
@@ -951,7 +1386,12 @@ impl HippoServer {
         title = "🦛 Decide changes",
         description = "Approve and reject pending changes the user decided on (handles from `pending_changes`). hippo \
                        shows the user one dialog to confirm; nothing happens if they decline.",
-        annotations(read_only_hint = false, destructive_hint = true, idempotent_hint = false, open_world_hint = false)
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
     )]
     async fn decide_changes(
         &self,
@@ -962,11 +1402,26 @@ impl HippoServer {
     ) -> Result<CallToolResponse, McpError> {
         let vault = self.vault()?;
         let (pending, elsewhere) = self.split_pending(&vault)?;
-        let find = |h: &String| pending.iter().find(|p| &handle(p) == h).ok_or_else(|| McpError::invalid_params(format!("no pending change `{h}` (call `pending_changes`)"), None));
+        let find = |h: &String| {
+            pending.iter().find(|p| &handle(p) == h).ok_or_else(|| {
+                McpError::invalid_params(
+                    format!("no pending change `{h}` (call `pending_changes`)"),
+                    None,
+                )
+            })
+        };
         let mut yes = a.approve.iter().map(find).collect::<Result<Vec<_>, _>>()?;
         let no = a.reject.iter().map(find).collect::<Result<Vec<_>, _>>()?;
-        let others: Vec<&crate::change::Pending> = if a.elsewhere { elsewhere.iter().collect() } else { vec![] };
-        let lines = |list: &[&crate::change::Pending]| -> Vec<String> { list.iter().flat_map(|p| crate::change::describe(&vault, &p.ops(), true)).collect() };
+        let others: Vec<&crate::change::Pending> = if a.elsewhere {
+            elsewhere.iter().collect()
+        } else {
+            vec![]
+        };
+        let lines = |list: &[&crate::change::Pending]| -> Vec<String> {
+            list.iter()
+                .flat_map(|p| crate::change::describe(&vault, &p.ops(), true))
+                .collect()
+        };
         let mut places = std::collections::BTreeMap::<String, usize>::new();
         for p in &others {
             for k in p.places() {
@@ -976,24 +1431,40 @@ impl HippoServer {
         let others_line = format!(
             "\nApply {} in other projects: {} ({})",
             others.len(),
-            places.iter().map(|(k, n)| format!("{k} {n}")).collect::<Vec<_>>().join(" · "),
+            places
+                .iter()
+                .map(|(k, n)| format!("{k} {n}"))
+                .collect::<Vec<_>>()
+                .join(" · "),
             crate::change::tally(&lines(&others))
         );
         yes.extend(others.iter().copied());
         if yes.is_empty() && no.is_empty() {
             return Err(McpError::invalid_params("nothing to decide", None));
         }
-        self.wrote(yes.iter().chain(&no).flat_map(|p| p.members.iter().map(|m| m.name.as_str())));
+        self.wrote(
+            yes.iter()
+                .chain(&no)
+                .flat_map(|p| p.members.iter().map(|m| m.name.as_str())),
+        );
         let mut message = "🦛 Decide these changes to your memory?".to_string();
         let here = &yes[..yes.len() - others.len()];
         if !here.is_empty() {
-            message += &format!("\nApply {}: {}", here.len(), crate::change::summary(&lines(here)));
+            message += &format!(
+                "\nApply {}: {}",
+                here.len(),
+                crate::change::summary(&lines(here))
+            );
         }
         if !others.is_empty() {
             message += &others_line;
         }
         if !no.is_empty() {
-            message += &format!("\nUndo {} (back to what you last approved): {}", no.len(), crate::change::summary(&lines(&no)));
+            message += &format!(
+                "\nUndo {} (back to what you last approved): {}",
+                no.len(),
+                crate::change::summary(&lines(&no))
+            );
         }
         message += "\nTo see more first: decline and ask.";
         let (t, shown) = (std::time::Instant::now(), message.clone());
@@ -1023,7 +1494,11 @@ impl HippoServer {
             Asked::Unavailable => "this client can't show hippo's dialog: the user decides with `hippo review` in a terminal".into(),
         };
         self.schedule_backup();
-        Ok(CallToolResponse::Complete(self.reply(&vault, receipt, String::new())?))
+        Ok(CallToolResponse::Complete(self.reply(
+            &vault,
+            receipt,
+            String::new(),
+        )?))
     }
 
     #[tool(
@@ -1035,7 +1510,11 @@ impl HippoServer {
         let vault = self.vault()?;
         let s = backup::status(&vault).map_err(err)?;
         let receipt = match s.state.verified_at {
-            Some(t) => format!("status · last verified backup #{} {}", s.state.verified_seq, crate::util::ago(t)),
+            Some(t) => format!(
+                "status · last verified backup #{} {}",
+                s.state.verified_seq,
+                crate::util::ago(t)
+            ),
             None => "status · no verified backup yet".into(),
         };
         self.reply(&vault, receipt, crate::ui::status_text(&vault, &s, false))
@@ -1045,11 +1524,22 @@ impl HippoServer {
 #[prompt_router]
 impl HippoServer {
     /// 🧹 Cleanup time: a guided pass over the memory, decided with the user.
-    #[prompt(name = "cleanup", description = "🧹 Tidy your memory with the agent: merge duplicates, fix stale or cryptic notes. You approve every change.")]
+    #[prompt(
+        name = "cleanup",
+        description = "🧹 Tidy your memory with the agent: merge duplicates, fix stale or cryptic notes. You approve every change."
+    )]
     async fn cleanup(&self) -> Result<Vec<PromptMessage>, McpError> {
         let vault = self.vault()?;
-        let visible: Vec<Memory> = vault.list().map_err(err)?.into_iter().filter(|m| self.visible(m)).collect();
-        let dupes: Vec<String> = crate::cleanup::likely_duplicates(&visible).iter().map(|(a, b, _)| format!("- `{a}` ~ `{b}`")).collect();
+        let visible: Vec<Memory> = vault
+            .list()
+            .map_err(err)?
+            .into_iter()
+            .filter(|m| self.visible(m))
+            .collect();
+        let dupes: Vec<String> = crate::cleanup::likely_duplicates(&visible)
+            .iter()
+            .map(|(a, b, _)| format!("- `{a}` ~ `{b}`"))
+            .collect();
         let pending = visible.iter().filter(|m| m.needs_review()).count();
         let text = format!(
             "🧹 Cleanup time: help me tidy my hippo memory ({} memories here). hippo has no opinion on how \
@@ -1062,8 +1552,18 @@ impl HippoServer {
              4. Apply what I agree to with one `propose_changes` call, one change per decision (a merge is a `write` \
              plus a `remove` with `into` per absorbed memory). hippo asks me to confirm in a dialog{}.",
             visible.len(),
-            if dupes.is_empty() { "- none".into() } else { dupes.join("\n") },
-            if pending > 0 { format!("; {pending} older change(s) are waiting too: `pending_changes`, then `decide_changes`") } else { String::new() },
+            if dupes.is_empty() {
+                "- none".into()
+            } else {
+                dupes.join("\n")
+            },
+            if pending > 0 {
+                format!(
+                    "; {pending} older change(s) are waiting too: `pending_changes`, then `decide_changes`"
+                )
+            } else {
+                String::new()
+            },
         );
         Ok(vec![PromptMessage::new_text(Role::User, text)])
     }
@@ -1073,22 +1573,41 @@ impl HippoServer {
 #[prompt_handler]
 impl ServerHandler for HippoServer {
     fn get_info(&self) -> ServerConfig {
-        ServerConfig::new(ServerCapabilities::builder().enable_tools().enable_prompts().build())
-            .with_server_info(Implementation::new("hippo", env!("CARGO_PKG_VERSION")))
-            .with_instructions(INSTRUCTIONS)
+        ServerConfig::new(
+            ServerCapabilities::builder()
+                .enable_tools()
+                .enable_prompts()
+                .build(),
+        )
+        .with_server_info(Implementation::new("hippo", env!("CARGO_PKG_VERSION")))
+        .with_instructions(INSTRUCTIONS)
     }
 
     async fn on_initialized(&self, context: rmcp::service::NotificationContext<rmcp::RoleServer>) {
         if let Some(info) = context.peer.peer_info() {
-            let dialogs = context.peer.supported_elicitation_modes().contains(&ElicitationMode::Form);
+            let dialogs = context
+                .peer
+                .supported_elicitation_modes()
+                .contains(&ElicitationMode::Form);
             self.greet(&info.client_info, &info.protocol_version, dialogs);
         }
     }
 
     /// Clients on 2026-07-28 and later skip `initialize`: they describe themselves on each request.
-    async fn call_tool(&self, request: CallToolRequestParams, context: RequestContext<RoleServer>) -> Result<CallToolResponse, McpError> {
-        if let (Some(client), Some(protocol)) = (context.client_info(), context.protocol_version()) {
-            self.greet(&client, &protocol, context.client_capabilities().is_some_and(|c| c.elicitation.is_some()));
+    async fn call_tool(
+        &self,
+        request: CallToolRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<CallToolResponse, McpError> {
+        if let (Some(client), Some(protocol)) = (context.client_info(), context.protocol_version())
+        {
+            self.greet(
+                &client,
+                &protocol,
+                context
+                    .client_capabilities()
+                    .is_some_and(|c| c.elicitation.is_some()),
+            );
         }
         let tcc = rmcp::handler::server::tool::ToolCallContext::new(self, request, context);
         self.tool_router.call(tcc).await

@@ -16,7 +16,14 @@
 
 use std::collections::BTreeMap;
 
-pub const KINDS: &[&str] = &["user", "feedback", "project", "reference", "note", "handoff"];
+pub const KINDS: &[&str] = &[
+    "user",
+    "feedback",
+    "project",
+    "reference",
+    "note",
+    "handoff",
+];
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Memory {
@@ -30,25 +37,42 @@ pub struct Memory {
 
 impl Memory {
     pub fn parse(name_hint: &str, text: &str) -> Self {
-        let mut m = Memory { name: name_hint.to_string(), kind: "note".into(), ..Default::default() };
+        let mut m = Memory {
+            name: name_hint.to_string(),
+            kind: "note".into(),
+            ..Default::default()
+        };
         let normalized = text.replace("\r\n", "\n");
         let Some(rest) = normalized.strip_prefix("---\n") else {
             m.body = normalized;
             return m;
         };
-        let Some(end) = rest.find("\n---\n").map(|i| (i, i + 5)).or_else(|| rest.strip_suffix("\n---").map(|r| (r.len(), rest.len()))) else {
+        let Some(end) = rest
+            .find("\n---\n")
+            .map(|i| (i, i + 5))
+            .or_else(|| rest.strip_suffix("\n---").map(|r| (r.len(), rest.len())))
+        else {
             m.body = normalized;
             return m;
         };
         let (front, body) = (&rest[..end.0], &rest[end.1..]);
         for line in front.lines() {
-            let Some((k, v)) = line.split_once(':') else { continue };
+            let Some((k, v)) = line.split_once(':') else {
+                continue;
+            };
             let (k, v) = (k.trim(), v.trim().trim_matches('"').to_string());
             match k {
                 "name" if !v.is_empty() => m.name = v,
                 "description" => m.description = v,
                 "type" | "kind" => m.kind = v,
-                "tags" => m.tags = v.trim_matches(|c| c == '[' || c == ']').split(',').map(|t| t.trim().trim_matches('"').to_string()).filter(|t| !t.is_empty()).collect(),
+                "tags" => {
+                    m.tags = v
+                        .trim_matches(|c| c == '[' || c == ']')
+                        .split(',')
+                        .map(|t| t.trim().trim_matches('"').to_string())
+                        .filter(|t| !t.is_empty())
+                        .collect()
+                }
                 _ => {
                     m.extra.insert(k.to_string(), v);
                 }
@@ -96,7 +120,9 @@ impl Memory {
     pub fn visibility(&self) -> Visibility {
         match self.extra.get("visibility").map(|v| v.trim()) {
             Some("private") => Visibility::Private,
-            Some(v) if v.starts_with("project:") => Visibility::Project(v["project:".len()..].trim().to_string()),
+            Some(v) if v.starts_with("project:") => {
+                Visibility::Project(v["project:".len()..].trim().to_string())
+            }
             _ => Visibility::All,
         }
     }
@@ -161,8 +187,12 @@ impl Memory {
             }
             return;
         }
-        self.extra.insert("by".into(), agent.unwrap_or("user").into());
-        self.extra.insert("updated".into(), chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string());
+        self.extra
+            .insert("by".into(), agent.unwrap_or("user").into());
+        self.extra.insert(
+            "updated".into(),
+            chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string(),
+        );
         self.extra.retain(|k, _| !REVIEW.contains(&k.as_str()));
         if agent.is_some() {
             self.extra.insert("status".into(), "draft".into());
@@ -203,7 +233,11 @@ pub fn slugify(name: &str) -> String {
     }
     let out = out.trim_end_matches('-').to_string();
     let out: String = out.chars().take(80).collect();
-    if out.is_empty() { "untitled".into() } else { out }
+    if out.is_empty() {
+        "untitled".into()
+    } else {
+        out
+    }
 }
 
 #[cfg(test)]
@@ -235,24 +269,45 @@ mod tests {
     fn visibility_scopes() {
         use crate::project::Scope;
         let mut m = Memory::default();
-        let here = Scope { dir: "/Users/x/work/safetensors".into(), keys: vec!["st".into()] };
+        let here = Scope {
+            dir: "/Users/x/work/safetensors".into(),
+            keys: vec!["st".into()],
+        };
         assert!(m.visible_in(&here));
         m.extra.insert("visibility".into(), "project:st".into());
         assert!(m.visible_in(&here));
-        assert!(!m.visible_in(&Scope { dir: "/Users/x/work/safetensors".into(), keys: vec![] }));
+        assert!(!m.visible_in(&Scope {
+            dir: "/Users/x/work/safetensors".into(),
+            keys: vec![]
+        }));
         m.extra.insert("visibility".into(), "private".into());
         assert!(!m.visible_in(&here));
     }
 
     #[test]
     fn agent_writes_are_drafts() {
-        let mut m = Memory { name: "x".into(), body: "a".into(), ..Default::default() };
+        let mut m = Memory {
+            name: "x".into(),
+            body: "a".into(),
+            ..Default::default()
+        };
         m.stamp(None, Some("claude-code"));
-        assert_eq!((m.status(), m.extra["by"].as_str()), (Some("draft"), "claude-code"));
-        let mut same = Memory { name: "x".into(), body: "a".into(), ..Default::default() };
+        assert_eq!(
+            (m.status(), m.extra["by"].as_str()),
+            (Some("draft"), "claude-code")
+        );
+        let mut same = Memory {
+            name: "x".into(),
+            body: "a".into(),
+            ..Default::default()
+        };
         same.stamp(Some(&m), None);
         assert_eq!(same, m, "unchanged content keeps provenance");
-        let mut edit = Memory { name: "x".into(), body: "b".into(), ..Default::default() };
+        let mut edit = Memory {
+            name: "x".into(),
+            body: "b".into(),
+            ..Default::default()
+        };
         edit.stamp(Some(&m), None);
         assert_eq!((edit.status(), edit.extra["by"].as_str()), (None, "user"));
         assert!(edit.provenance(None).starts_with("by user, "));

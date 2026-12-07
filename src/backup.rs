@@ -57,13 +57,24 @@ pub fn parse_bundle_key(key: &str) -> Option<BundleName> {
     if seq.len() != 8 || sha16.len() != 16 || !sha16.chars().all(|c| c.is_ascii_hexdigit()) {
         return None;
     }
-    Some(BundleName { device, seq: seq.parse().ok()?, sha16: sha16.to_string(), key: key.to_string() })
+    Some(BundleName {
+        device,
+        seq: seq.parse().ok()?,
+        sha16: sha16.to_string(),
+        key: key.to_string(),
+    })
 }
 
 /// All bundles of a vault, grouped by device and sorted by sequence.
-pub async fn list_bundles(remote: &Remote, vault_id: &str) -> Result<BTreeMap<String, Vec<BundleName>>> {
+pub async fn list_bundles(
+    remote: &Remote,
+    vault_id: &str,
+) -> Result<BTreeMap<String, Vec<BundleName>>> {
     let mut by_device: BTreeMap<String, Vec<BundleName>> = BTreeMap::new();
-    for e in remote.list(&format!("{}/devices/", vault_prefix(vault_id))).await? {
+    for e in remote
+        .list(&format!("{}/devices/", vault_prefix(vault_id)))
+        .await?
+    {
         if let Some(b) = parse_bundle_key(&e.key) {
             by_device.entry(b.device.clone()).or_default().push(b);
         }
@@ -101,7 +112,8 @@ pub struct BackupReport {
 pub async fn ensure_manifest(remote: &Remote, cfg: &VaultConfig) -> Result<()> {
     let key = format!("{}/vault.json", vault_prefix(&cfg.vault_id));
     if remote.exists(&key).await? {
-        let m: VaultManifest = serde_json::from_slice(&remote.get(&key).await?).context("remote vault.json is malformed")?;
+        let m: VaultManifest = serde_json::from_slice(&remote.get(&key).await?)
+            .context("remote vault.json is malformed")?;
         if m.recipient != cfg.recipient {
             bail!(
                 "the remote vault {} is encrypted to a different key ({}) than this vault ({}).\n  → Refusing to mix keys in one backup.",
@@ -112,19 +124,30 @@ pub async fn ensure_manifest(remote: &Remote, cfg: &VaultConfig) -> Result<()> {
         }
         return Ok(());
     }
-    let m = VaultManifest { format: "hippo-v1".into(), vault_id: cfg.vault_id.clone(), recipient: cfg.recipient.clone(), created_at: now() };
+    let m = VaultManifest {
+        format: "hippo-v1".into(),
+        vault_id: cfg.vault_id.clone(),
+        recipient: cfg.recipient.clone(),
+        created_at: now(),
+    };
     remote.put_new(&key, &serde_json::to_vec_pretty(&m)?).await
 }
 
 /// Save local changes, then upload and verify everything not yet verified.
 pub async fn backup(vault: &Vault, key: &Key, remote: &Remote) -> Result<BackupReport> {
-    let backup_lock = fs::OpenOptions::new().create(true).truncate(false).write(true).open(vault.meta_dir().join("backup.lock"))?;
+    let backup_lock = fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(vault.meta_dir().join("backup.lock"))?;
     // Wait briefly: a concurrent backup may be finishing, and a child process forked by another
     // thread can hold a copy of the lock fd for a moment before it execs.
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
     while backup_lock.try_lock().is_err() {
         if std::time::Instant::now() > deadline {
-            bail!("another backup of this vault is still running after 15 s\n  → Retry in a moment");
+            bail!(
+                "another backup of this vault is still running after 15 s\n  → Retry in a moment"
+            );
         }
         tokio::time::sleep(std::time::Duration::from_millis(25)).await;
     }
@@ -135,19 +158,38 @@ pub async fn backup(vault: &Vault, key: &Key, remote: &Remote) -> Result<BackupR
     result
 }
 
-async fn backup_inner(vault: &Vault, key: &Key, remote: &Remote, state: &mut State) -> Result<BackupReport> {
+async fn backup_inner(
+    vault: &Vault,
+    key: &Key,
+    remote: &Remote,
+    state: &mut State,
+) -> Result<BackupReport> {
     let cfg = &vault.config;
     if key.recipient() != cfg.recipient {
-        bail!("the loaded key does not match this vault's key ({})", cfg.recipient);
+        bail!(
+            "the loaded key does not match this vault's key ({})",
+            cfg.recipient
+        );
     }
     // 1. Commit pending local edits (skipped while a device merge is unresolved).
-    let committed = if vault.unresolved_conflicts()?.is_empty() { vault.save("save")? } else { None };
+    let committed = if vault.unresolved_conflicts()?.is_empty() {
+        vault.save("save")?
+    } else {
+        None
+    };
     ensure_manifest(remote, cfg).await?;
 
     // 2. Guard: nobody else may be writing under our device prefix.
-    let ours = list_bundles(remote, &cfg.vault_id).await?.remove(&cfg.device_id).unwrap_or_default();
+    let ours = list_bundles(remote, &cfg.vault_id)
+        .await?
+        .remove(&cfg.device_id)
+        .unwrap_or_default();
     let remote_max = ours.last().map(|b| b.seq).unwrap_or(0);
-    let allowed_max = state.pending.as_ref().map(|p| p.seq).unwrap_or(state.verified_seq);
+    let allowed_max = state
+        .pending
+        .as_ref()
+        .map(|p| p.seq)
+        .unwrap_or(state.verified_seq);
     if remote_max > allowed_max {
         bail!(
             "the bucket has bundle #{remote_max} for this device but we only know up to #{allowed_max}.\n  \
@@ -159,29 +201,56 @@ async fn backup_inner(vault: &Vault, key: &Key, remote: &Remote, state: &mut Sta
     // 3. Resume an interrupted backup first.
     let mut resumed = false;
     if let Some(p) = state.pending.clone() {
-        let bytes = fs::read(outbox_path(vault, &p)).with_context(|| format!("pending backup #{} lost its outbox file", p.seq))?;
+        let bytes = fs::read(outbox_path(vault, &p))
+            .with_context(|| format!("pending backup #{} lost its outbox file", p.seq))?;
         upload_and_verify(vault, key, remote, state, &p, &bytes).await?;
         resumed = true;
     }
 
     // 4. Bundle whatever is new since the last verified commit.
-    let tip = vault.git.rev_parse("main")?.context("vault has no commits")?;
+    let tip = vault
+        .git
+        .rev_parse("main")?
+        .context("vault has no commits")?;
     let verified = vault.git.rev_parse(VERIFIED_REF)?;
     if verified.as_deref() == Some(tip.as_str()) {
-        return Ok(BackupReport { seq: None, bytes: 0, resumed, committed });
+        return Ok(BackupReport {
+            seq: None,
+            bytes: 0,
+            resumed,
+            committed,
+        });
     }
     let range = match &verified {
         Some(v) if vault.git.is_ancestor(v, &tip)? => format!("{v}..main"),
         _ => "main".to_string(), // first backup of this device, or history diverged: full bundle
     };
-    let plain_path = vault.meta_dir().join(format!("tmp-{}.bundle", random_hex(4)));
-    vault.git.run(["bundle", "create", "-q", &plain_path.to_string_lossy(), &range])?;
+    let plain_path = vault
+        .meta_dir()
+        .join(format!("tmp-{}.bundle", random_hex(4)));
+    vault.git.run([
+        "bundle",
+        "create",
+        "-q",
+        &plain_path.to_string_lossy(),
+        &range,
+    ])?;
     let plain = fs::read(&plain_path)?;
     let _ = fs::remove_file(&plain_path);
     let cipher = key.encrypt(&plain)?;
     let sha = sha256_hex(&cipher);
     let seq = state.verified_seq + 1;
-    let p = Pending { seq, key: format!("{}{seq:08}-{}.bundle.age", device_prefix(&cfg.vault_id, &cfg.device_id), &sha[..16]), sha256: sha, tip, created_at: now() };
+    let p = Pending {
+        seq,
+        key: format!(
+            "{}{seq:08}-{}.bundle.age",
+            device_prefix(&cfg.vault_id, &cfg.device_id),
+            &sha[..16]
+        ),
+        sha256: sha,
+        tip,
+        created_at: now(),
+    };
     atomic_write(&outbox_path(vault, &p), &cipher)?;
     state.pending = Some(p.clone());
     state.save(&vault.root)?;
@@ -197,15 +266,34 @@ async fn backup_inner(vault: &Vault, key: &Key, remote: &Remote, state: &mut Sta
         });
     }
     upload_and_verify(vault, key, remote, state, &p, &cipher).await?;
-    crate::log::record(&vault.root, "backup", serde_json::json!({"seq": seq, "bytes": cipher.len(), "tip": &p.tip[..12], "verified": true}));
-    Ok(BackupReport { seq: Some(seq), bytes: cipher.len(), resumed, committed })
+    crate::log::record(
+        &vault.root,
+        "backup",
+        serde_json::json!({"seq": seq, "bytes": cipher.len(), "tip": &p.tip[..12], "verified": true}),
+    );
+    Ok(BackupReport {
+        seq: Some(seq),
+        bytes: cipher.len(),
+        resumed,
+        committed,
+    })
 }
 
 fn outbox_path(vault: &Vault, p: &Pending) -> PathBuf {
-    vault.meta_dir().join("outbox").join(format!("{:08}.bundle.age", p.seq))
+    vault
+        .meta_dir()
+        .join("outbox")
+        .join(format!("{:08}.bundle.age", p.seq))
 }
 
-async fn upload_and_verify(vault: &Vault, key: &Key, remote: &Remote, state: &mut State, p: &Pending, cipher: &[u8]) -> Result<()> {
+async fn upload_and_verify(
+    vault: &Vault,
+    key: &Key,
+    remote: &Remote,
+    state: &mut State,
+    p: &Pending,
+    cipher: &[u8],
+) -> Result<()> {
     if sha256_hex(cipher) != p.sha256 {
         bail!("outbox file for backup #{} is corrupted locally", p.seq);
     }
@@ -215,21 +303,41 @@ async fn upload_and_verify(vault: &Vault, key: &Key, remote: &Remote, state: &mu
     state.save(&vault.root)?;
 
     // Verify from the remote copy, not from memory.
-    let back = remote.get(&p.key).await.context("could not read the backup back for verification")?;
+    let back = remote
+        .get(&p.key)
+        .await
+        .context("could not read the backup back for verification")?;
     if sha256_hex(&back) != p.sha256 {
-        bail!("verification failed: backup #{} in the bucket does not match what was uploaded", p.seq);
+        bail!(
+            "verification failed: backup #{} in the bucket does not match what was uploaded",
+            p.seq
+        );
     }
     let plain = key.decrypt(&back)?;
-    let check = vault.meta_dir().join(format!("verify-{}.bundle", random_hex(4)));
+    let check = vault
+        .meta_dir()
+        .join(format!("verify-{}.bundle", random_hex(4)));
     atomic_write(&check, &plain)?;
-    let ok = vault.git.try_run(["bundle", "verify", "-q", &check.to_string_lossy()])?;
-    let heads = vault.git.try_run(["bundle", "list-heads", &check.to_string_lossy()])?;
+    let ok = vault
+        .git
+        .try_run(["bundle", "verify", "-q", &check.to_string_lossy()])?;
+    let heads = vault
+        .git
+        .try_run(["bundle", "list-heads", &check.to_string_lossy()])?;
     let _ = fs::remove_file(&check);
     if !ok.success {
-        bail!("verification failed: backup #{} is not a valid git bundle: {}", p.seq, ok.stderr.trim());
+        bail!(
+            "verification failed: backup #{} is not a valid git bundle: {}",
+            p.seq,
+            ok.stderr.trim()
+        );
     }
     if !heads.stdout.contains(&p.tip) {
-        bail!("verification failed: backup #{} does not contain commit {}", p.seq, &p.tip[..12]);
+        bail!(
+            "verification failed: backup #{} does not contain commit {}",
+            p.seq,
+            &p.tip[..12]
+        );
     }
 
     // Promote: this is now a verified recovery point.
@@ -271,40 +379,79 @@ pub async fn list_vaults(remote: &Remote) -> Result<Vec<VaultManifest>> {
 
 /// Rebuild a vault from the remote into `dest` (which must not exist or be empty).
 /// Builds in a temporary sibling directory and renames into place only when complete.
-pub async fn restore(remote: &Remote, remote_cfg: &RemoteConfig, key: &Key, dest: &Path, opts: RestoreOptions) -> Result<RestoreReport> {
+pub async fn restore(
+    remote: &Remote,
+    remote_cfg: &RemoteConfig,
+    key: &Key,
+    dest: &Path,
+    opts: RestoreOptions,
+) -> Result<RestoreReport> {
     crate::git::Git::ensure_available()?;
     if dest.exists() && fs::read_dir(dest)?.next().is_some() {
-        bail!("{} already exists and is not empty — restore never overwrites existing data.\n  → Choose an empty destination", dest.display());
+        bail!(
+            "{} already exists and is not empty — restore never overwrites existing data.\n  → Choose an empty destination",
+            dest.display()
+        );
     }
     let vaults = list_vaults(remote).await?;
     let manifest = match &opts.vault_id {
-        Some(id) => vaults.into_iter().find(|m| &m.vault_id == id).context("no vault with that id in this bucket")?,
+        Some(id) => vaults
+            .into_iter()
+            .find(|m| &m.vault_id == id)
+            .context("no vault with that id in this bucket")?,
         None => {
-            let mine: Vec<_> = vaults.into_iter().filter(|m| m.recipient == key.recipient()).collect();
+            let mine: Vec<_> = vaults
+                .into_iter()
+                .filter(|m| m.recipient == key.recipient())
+                .collect();
             match mine.len() {
-                0 => bail!("no vault encrypted to your key ({}) was found in {}", key.recipient(), remote_cfg.display()),
+                0 => bail!(
+                    "no vault encrypted to your key ({}) was found in {}",
+                    key.recipient(),
+                    remote_cfg.display()
+                ),
                 1 => mine.into_iter().next().unwrap(),
-                _ => bail!("several vaults use your key: {} — pick one with --vault-id", mine.iter().map(|m| m.vault_id.as_str()).collect::<Vec<_>>().join(", ")),
+                _ => bail!(
+                    "several vaults use your key: {} — pick one with --vault-id",
+                    mine.iter()
+                        .map(|m| m.vault_id.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ),
             }
         }
     };
     if manifest.recipient != key.recipient() {
-        bail!("this vault is encrypted to {}, but your key is {}", manifest.recipient, key.recipient());
+        bail!(
+            "this vault is encrypted to {}, but your key is {}",
+            manifest.recipient,
+            key.recipient()
+        );
     }
     let mut chains = list_bundles(remote, &manifest.vault_id).await?;
     let device = match opts.device {
         Some(d) => d,
         None => {
             // Default: the device with the longest chain (most backups). Ties: alphabetical.
-            chains.iter().max_by_key(|(_, v)| v.len()).map(|(d, _)| d.clone()).context("this vault has no backups yet")?
+            chains
+                .iter()
+                .max_by_key(|(_, v)| v.len())
+                .map(|(d, _)| d.clone())
+                .context("this vault has no backups yet")?
         }
     };
-    let chain = chains.remove(&device).context("no backups for that device")?;
+    let chain = chains
+        .remove(&device)
+        .context("no backups for that device")?;
     check_chain(&device, &chain)?;
 
     let parent = dest.parent().unwrap_or(Path::new("."));
     fs::create_dir_all(parent)?;
-    let staging = parent.join(format!(".{}.restoring-{}", dest.file_name().unwrap_or_default().to_string_lossy(), random_hex(4)));
+    let staging = parent.join(format!(
+        ".{}.restoring-{}",
+        dest.file_name().unwrap_or_default().to_string_lossy(),
+        random_hex(4)
+    ));
     let cfg = VaultConfig {
         format: crate::vault::FORMAT_VERSION,
         vault_id: manifest.vault_id.clone(),
@@ -319,49 +466,96 @@ pub async fn restore(remote: &Remote, remote_cfg: &RemoteConfig, key: &Key, dest
         let tip = fetch_chain(&vault, key, remote, &device, &chain).await?;
         vault.git.run(["checkout", "-q", "-B", "main", &tip])?;
         let mut state = State::default();
-        state.peers.insert(device.clone(), crate::state::PeerState { fetched_seq: chain.len() as u64, tip: Some(tip) });
+        state.peers.insert(
+            device.clone(),
+            crate::state::PeerState {
+                fetched_seq: chain.len() as u64,
+                tip: Some(tip),
+            },
+        );
         state.save(&staging)?;
         anyhow::Ok(())
     }
     .await;
     if let Err(e) = result {
-        bail!("restore failed, nothing was written to {} (partial data kept in {} for inspection): {e:#}", dest.display(), staging.display());
+        bail!(
+            "restore failed, nothing was written to {} (partial data kept in {} for inspection): {e:#}",
+            dest.display(),
+            staging.display()
+        );
     }
     if dest.exists() {
         fs::remove_dir(dest)?; // empty, checked above
     }
     fs::rename(&staging, dest)?;
-    crate::log::record(dest, "restore", serde_json::json!({"from_device": &device, "bundles": chain.len(), "remote": remote_cfg.display()}));
+    crate::log::record(
+        dest,
+        "restore",
+        serde_json::json!({"from_device": &device, "bundles": chain.len(), "remote": remote_cfg.display()}),
+    );
     crate::util::fsync_dir(parent);
-    Ok(RestoreReport { vault: Vault::open(dest)?, from_device: device, bundles: chain.len() })
+    Ok(RestoreReport {
+        vault: Vault::open(dest)?,
+        from_device: device,
+        bundles: chain.len(),
+    })
 }
 
 /// Download, verify and fetch a run of bundles into `refs/hippo/peers/<device>/main`.
 /// Returns the resulting tip commit.
-async fn fetch_chain(vault: &Vault, key: &Key, remote: &Remote, device: &str, bundles: &[BundleName]) -> Result<String> {
+async fn fetch_chain(
+    vault: &Vault,
+    key: &Key,
+    remote: &Remote,
+    device: &str,
+    bundles: &[BundleName],
+) -> Result<String> {
     let peer_ref = format!("refs/hippo/peers/{device}/main");
     for b in bundles {
         let cipher = remote.get(&b.key).await?;
         if !sha256_hex(&cipher).starts_with(&b.sha16) {
-            bail!("bundle {} is corrupted in the bucket (hash mismatch)", b.key);
+            bail!(
+                "bundle {} is corrupted in the bucket (hash mismatch)",
+                b.key
+            );
         }
-        let plain = key.decrypt(&cipher).with_context(|| format!("cannot decrypt {}", b.key))?;
-        let tmp = vault.meta_dir().join(format!("fetch-{}.bundle", random_hex(4)));
+        let plain = key
+            .decrypt(&cipher)
+            .with_context(|| format!("cannot decrypt {}", b.key))?;
+        let tmp = vault
+            .meta_dir()
+            .join(format!("fetch-{}.bundle", random_hex(4)));
         atomic_write(&tmp, &plain)?;
         let tmp_s = tmp.to_string_lossy().to_string();
         let verify = vault.git.try_run(["bundle", "verify", "-q", &tmp_s])?;
         if !verify.success {
             let _ = fs::remove_file(&tmp);
-            bail!("bundle {} failed git verification: {}", b.key, verify.stderr.trim());
+            bail!(
+                "bundle {} failed git verification: {}",
+                b.key,
+                verify.stderr.trim()
+            );
         }
-        let fetched = vault.git.try_run(["fetch", "-q", &tmp_s, &format!("+refs/heads/main:{peer_ref}")]);
+        let fetched = vault.git.try_run([
+            "fetch",
+            "-q",
+            &tmp_s,
+            &format!("+refs/heads/main:{peer_ref}"),
+        ]);
         let _ = fs::remove_file(&tmp);
         let fetched = fetched?;
         if !fetched.success {
-            bail!("could not apply bundle {}: {}", b.key, fetched.stderr.trim());
+            bail!(
+                "could not apply bundle {}: {}",
+                b.key,
+                fetched.stderr.trim()
+            );
         }
     }
-    vault.git.rev_parse(&peer_ref)?.context("restored chain has no main branch")
+    vault
+        .git
+        .rev_parse(&peer_ref)?
+        .context("restored chain has no main branch")
 }
 
 // ───────────────────────────── device sync ─────────────────────────────
@@ -390,7 +584,10 @@ pub async fn sync(vault: &Vault, key: &Key, remote: &Remote) -> Result<SyncRepor
         }
         check_chain(&device, &chain)?;
         let peer = state.peers.entry(device.clone()).or_default();
-        let new: Vec<BundleName> = chain.into_iter().filter(|b| b.seq > peer.fetched_seq).collect();
+        let new: Vec<BundleName> = chain
+            .into_iter()
+            .filter(|b| b.seq > peer.fetched_seq)
+            .collect();
         if new.is_empty() {
             continue;
         }
@@ -398,7 +595,11 @@ pub async fn sync(vault: &Vault, key: &Key, remote: &Remote) -> Result<SyncRepor
         peer.fetched_seq = new.last().unwrap().seq;
         peer.tip = Some(tip);
         report.fetched.push((device.clone(), new.len()));
-        crate::log::record(&vault.root, "fetch", serde_json::json!({"device": &device, "bundles": new.len()}));
+        crate::log::record(
+            &vault.root,
+            "fetch",
+            serde_json::json!({"device": &device, "bundles": new.len()}),
+        );
     }
     state.save(&vault.root)?;
 
@@ -411,13 +612,24 @@ pub async fn sync(vault: &Vault, key: &Key, remote: &Remote) -> Result<SyncRepor
         }
         let ours = vault.git.rev_parse("main")?.context("no main branch")?;
         let trace = write_merge_trace(vault, device, &ours, tip)?;
-        let out = vault.git.try_run(["merge", "--no-ff", "--no-edit", "-m", &format!("merge memories from device {device}"), tip])?;
+        let out = vault.git.try_run([
+            "merge",
+            "--no-ff",
+            "--no-edit",
+            "-m",
+            &format!("merge memories from device {device}"),
+            tip,
+        ])?;
         if out.success {
             report.merged.push(device.clone());
             crate::log::record(&vault.root, "merge", serde_json::json!({"device": device}));
         } else {
             report.conflicts = vault.git.conflicted_paths()?;
-            crate::log::record(&vault.root, "merge-conflict", serde_json::json!({"device": device, "files": &report.conflicts, "trace": trace.display().to_string()}));
+            crate::log::record(
+                &vault.root,
+                "merge-conflict",
+                serde_json::json!({"device": device, "files": &report.conflicts, "trace": trace.display().to_string()}),
+            );
             report.trace = Some(trace);
             if report.conflicts.is_empty() {
                 bail!("merge with device {device} failed: {}", out.stderr.trim());
@@ -431,15 +643,25 @@ pub async fn sync(vault: &Vault, key: &Key, remote: &Remote) -> Result<SyncRepor
 /// Forensics: before merging, record both sides and the full diff between them.
 fn write_merge_trace(vault: &Vault, device: &str, ours: &str, theirs: &str) -> Result<PathBuf> {
     let stamp = now().format("%Y%m%dT%H%M%SZ").to_string();
-    let base = vault.git.run(["merge-base", ours, theirs]).unwrap_or_default();
+    let base = vault
+        .git
+        .run(["merge-base", ours, theirs])
+        .unwrap_or_default();
     let base = base.trim();
-    vault.git.update_ref(&format!("refs/hippo/premerge/{stamp}/ours"), ours)?;
-    vault.git.update_ref(&format!("refs/hippo/premerge/{stamp}/theirs"), theirs)?;
+    vault
+        .git
+        .update_ref(&format!("refs/hippo/premerge/{stamp}/ours"), ours)?;
+    vault
+        .git
+        .update_ref(&format!("refs/hippo/premerge/{stamp}/theirs"), theirs)?;
     let diff = vault.git.run(["diff", ours, theirs]).unwrap_or_default();
     let body = format!(
         "# hippo merge trace\n# when:   {stamp}\n# device: {device}\n# ours:   {ours}\n# theirs: {theirs}\n# base:   {base}\n# refs:   refs/hippo/premerge/{stamp}/{{ours,theirs}}\n\n{diff}"
     );
-    let path = vault.meta_dir().join("merges").join(format!("{stamp}-{device}.diff"));
+    let path = vault
+        .meta_dir()
+        .join("merges")
+        .join(format!("{stamp}-{device}.diff"));
     atomic_write(&path, body.as_bytes())?;
     Ok(path)
 }
@@ -462,5 +684,11 @@ pub fn status(vault: &Vault) -> Result<Status> {
         Some(v) => vault.git.count_commits(&format!("{v}..main"))?,
         None => vault.git.count_commits("main")?,
     };
-    Ok(Status { dirty_files, unverified_commits, state, conflicts: vault.unresolved_conflicts()?, remote: vault.config.remote.clone() })
+    Ok(Status {
+        dirty_files,
+        unverified_commits,
+        state,
+        conflicts: vault.unresolved_conflicts()?,
+        remote: vault.config.remote.clone(),
+    })
 }

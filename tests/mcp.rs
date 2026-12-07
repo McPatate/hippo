@@ -18,7 +18,10 @@ impl Client {
         let mut child = Command::new(env!("CARGO_BIN_EXE_hippo"))
             .current_dir(home)
             .env("HIPPO_HOME", home)
-            .env("CLAUDE_CODE_SESSION_ID", "5e55101d-0000-0000-0000-000000000000")
+            .env(
+                "CLAUDE_CODE_SESSION_ID",
+                "5e55101d-0000-0000-0000-000000000000",
+            )
             .arg("--vault")
             .arg(&vault.root)
             .arg("mcp")
@@ -26,9 +29,20 @@ impl Client {
             .stdout(Stdio::piped())
             .spawn()
             .unwrap();
-        let (stdin, stdout) = (child.stdin.take().unwrap(), BufReader::new(child.stdout.take().unwrap()));
-        let mut c = Client { child, stdin, stdout };
-        let caps = if dialogs { json!({"elicitation": {"form": {}}}) } else { json!({}) };
+        let (stdin, stdout) = (
+            child.stdin.take().unwrap(),
+            BufReader::new(child.stdout.take().unwrap()),
+        );
+        let mut c = Client {
+            child,
+            stdin,
+            stdout,
+        };
+        let caps = if dialogs {
+            json!({"elicitation": {"form": {}}})
+        } else {
+            json!({})
+        };
         c.send(json!({"jsonrpc": "2.0", "id": 0, "method": "initialize",
             "params": {"protocolVersion": "2025-11-25", "capabilities": caps, "clientInfo": {"name": "test", "version": "0"}}}));
         c.read();
@@ -53,7 +67,14 @@ impl Client {
                 shown = m["params"]["message"].as_str().map(String::from);
                 self.send(json!({"jsonrpc": "2.0", "id": m["id"], "result": {"action": action, "content": {}}}));
             } else if m["id"] == 1 {
-                return (shown, m["result"]["content"][0]["text"].as_str().unwrap_or_default().to_string() + m["error"]["message"].as_str().unwrap_or_default());
+                return (
+                    shown,
+                    m["result"]["content"][0]["text"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .to_string()
+                        + m["error"]["message"].as_str().unwrap_or_default(),
+                );
             }
         }
     }
@@ -69,8 +90,17 @@ fn setup() -> (tempfile::TempDir, Vault) {
     let tmp = tempfile::tempdir().unwrap();
     let key = Key::generate(&tmp.path().join("key.txt")).unwrap();
     let v = Vault::init(&tmp.path().join("v"), &key).unwrap();
-    for (n, b) in [("pr-style", "Conventional commits."), ("atomic-prs", "One intent per PR.")] {
-        v.remember(&Memory { name: n.into(), kind: "feedback".into(), body: b.into(), ..Default::default() }).unwrap();
+    for (n, b) in [
+        ("pr-style", "Conventional commits."),
+        ("atomic-prs", "One intent per PR."),
+    ] {
+        v.remember(&Memory {
+            name: n.into(),
+            kind: "feedback".into(),
+            body: b.into(),
+            ..Default::default()
+        })
+        .unwrap();
     }
     (tmp, v)
 }
@@ -113,12 +143,27 @@ fn without_dialogs_changes_wait_for_hippo_review() {
 #[test]
 fn pending_changes_are_decided_in_one_dialog() {
     let (tmp, v) = setup();
-    v.remember_by(&Memory { name: "concise".into(), kind: "feedback".into(), body: "Be brief.".into(), ..Default::default() }, Some("claude-code")).unwrap();
+    v.remember_by(
+        &Memory {
+            name: "concise".into(),
+            kind: "feedback".into(),
+            body: "Be brief.".into(),
+            ..Default::default()
+        },
+        Some("claude-code"),
+    )
+    .unwrap();
     let mut c = Client::start(&v, tmp.path(), true);
     let (_, list) = c.call("pending_changes", json!({}), "accept");
-    assert!(list.contains("new concise") && list.contains("handle `concise`"), "{list}");
+    assert!(
+        list.contains("new concise") && list.contains("handle `concise`"),
+        "{list}"
+    );
     let (shown, out) = c.call("decide_changes", json!({"approve": ["concise"]}), "accept");
-    assert_eq!(shown.unwrap(), "🦛 Decide these changes to your memory?\nApply 1: 1 new: concise (1 line, seen everywhere)\nTo see more first: decline and ask.");
+    assert_eq!(
+        shown.unwrap(),
+        "🦛 Decide these changes to your memory?\nApply 1: 1 new: concise (1 line, seen everywhere)\nTo see more first: decline and ask."
+    );
     assert!(out.contains("1 applied"), "{out}");
     assert!(!v.read_memory("concise").unwrap().needs_review());
 }
@@ -126,14 +171,25 @@ fn pending_changes_are_decided_in_one_dialog() {
 #[test]
 fn changes_in_other_projects_are_approved_by_count_only() {
     let (tmp, v) = setup();
-    let mut m = Memory { name: "elsewhere-only".into(), kind: "project".into(), body: "Secret plan.".into(), ..Default::default() };
+    let mut m = Memory {
+        name: "elsewhere-only".into(),
+        kind: "project".into(),
+        body: "Secret plan.".into(),
+        ..Default::default()
+    };
     m.extra.insert("visibility".into(), "project:other".into());
     v.remember_by(&m, Some("claude-code")).unwrap();
     let mut c = Client::start(&v, tmp.path(), true);
     let (_, list) = c.call("pending_changes", json!({}), "accept");
-    assert!(list.contains("1 more in other projects") && !list.contains("Secret plan"), "{list}");
+    assert!(
+        list.contains("1 more in other projects") && !list.contains("Secret plan"),
+        "{list}"
+    );
     let (shown, out) = c.call("decide_changes", json!({"elsewhere": true}), "accept");
-    assert_eq!(shown.unwrap(), "🦛 Decide these changes to your memory?\nApply 1 in other projects: other 1 (1 new)\nTo see more first: decline and ask.");
+    assert_eq!(
+        shown.unwrap(),
+        "🦛 Decide these changes to your memory?\nApply 1 in other projects: other 1 (1 new)\nTo see more first: decline and ask."
+    );
     assert!(out.contains("1 applied"), "{out}");
     assert!(!v.read_memory("elsewhere-only").unwrap().needs_review());
 }
@@ -141,13 +197,25 @@ fn changes_in_other_projects_are_approved_by_count_only() {
 #[test]
 fn search_says_where_hidden_matches_live() {
     let (tmp, v) = setup();
-    let mut m = Memory { name: "funes-notes".into(), kind: "project".into(), description: "funes compared".into(), body: "Secret plan.".into(), ..Default::default() };
+    let mut m = Memory {
+        name: "funes-notes".into(),
+        kind: "project".into(),
+        description: "funes compared".into(),
+        body: "Secret plan.".into(),
+        ..Default::default()
+    };
     m.extra.insert("visibility".into(), "project:other".into());
     v.remember(&m).unwrap();
     let mut c = Client::start(&v, tmp.path(), false);
     let (_, out) = c.call("search_memories", json!({"query": "funes"}), "accept");
-    assert!(out.contains("no matches") && out.contains("not visible from this one: other 1."), "{out}");
-    assert!(!out.contains("funes-notes") && !out.contains("Secret plan"), "{out}");
+    assert!(
+        out.contains("no matches") && out.contains("not visible from this one: other 1."),
+        "{out}"
+    );
+    assert!(
+        !out.contains("funes-notes") && !out.contains("Secret plan"),
+        "{out}"
+    );
 }
 
 #[test]
@@ -156,16 +224,34 @@ fn project_writes_say_where_they_are_seen_and_refuse_unknown_projects() {
     let mut c = Client::start(&v, tmp.path(), false);
     let note = |name: &str, vis: &str| json!({"name": name, "content": "Engine notes.", "visibility": vis});
     let (_, out) = c.call("remember", note("here-notes", "project"), "accept");
-    let here = hippo::project::Registry::load(&v.root).unwrap().projects.into_keys().next().unwrap();
+    let here = hippo::project::Registry::load(&v.root)
+        .unwrap()
+        .projects
+        .into_keys()
+        .next()
+        .unwrap();
     assert!(out.contains(&format!("only in project {here}")), "{out}");
 
-    let (_, out) = c.call("remember", note("engine-notes", "project:safetensors"), "accept");
-    assert!(out.contains(&format!("no project `safetensors` (this folder is `{here}`); known: {here}")), "{out}");
+    let (_, out) = c.call(
+        "remember",
+        note("engine-notes", "project:safetensors"),
+        "accept",
+    );
+    assert!(
+        out.contains(&format!(
+            "no project `safetensors` (this folder is `{here}`); known: {here}"
+        )),
+        "{out}"
+    );
     assert!(v.read_memory("engine-notes").is_err());
 
     let log = std::fs::read_to_string(v.root.join(".hippo/log.jsonl")).unwrap();
     let line = log.lines().find(|l| l.contains("\"remember\"")).unwrap();
-    assert!(line.contains("\"session\":\"5e55101d\"") && line.contains(&format!("\"visibility\":\"project:{here}\"")), "{line}");
+    assert!(
+        line.contains("\"session\":\"5e55101d\"")
+            && line.contains(&format!("\"visibility\":\"project:{here}\"")),
+        "{line}"
+    );
 }
 
 #[test]
@@ -179,7 +265,10 @@ fn sessions_without_initialize_are_logged_once() {
         .stdout(Stdio::piped())
         .spawn()
         .unwrap();
-    let (mut stdin, mut stdout) = (child.stdin.take().unwrap(), BufReader::new(child.stdout.take().unwrap()));
+    let (mut stdin, mut stdout) = (
+        child.stdin.take().unwrap(),
+        BufReader::new(child.stdout.take().unwrap()),
+    );
     let meta = json!({"io.modelcontextprotocol/protocolVersion": "2026-07-28",
         "io.modelcontextprotocol/clientInfo": {"name": "claude-code", "version": "2.1"},
         "io.modelcontextprotocol/clientCapabilities": {"elicitation": {"form": {}}}});
@@ -192,10 +281,15 @@ fn sessions_without_initialize_are_logged_once() {
     }
     let _ = child.kill();
     let log = std::fs::read_to_string(v.root.join(".hippo/log.jsonl")).unwrap();
-    let sessions: Vec<&str> = log.lines().filter(|l| l.contains("\"action\":\"session\"")).collect();
+    let sessions: Vec<&str> = log
+        .lines()
+        .filter(|l| l.contains("\"action\":\"session\""))
+        .collect();
     assert_eq!(sessions.len(), 1, "{log}");
     assert!(
-        sessions[0].contains("\"client\":\"claude-code\"") && sessions[0].contains("\"protocol\":\"2026-07-28\"") && sessions[0].contains("\"dialogs\":true"),
+        sessions[0].contains("\"client\":\"claude-code\"")
+            && sessions[0].contains("\"protocol\":\"2026-07-28\"")
+            && sessions[0].contains("\"dialogs\":true"),
         "{}",
         sessions[0]
     );
@@ -207,17 +301,38 @@ fn rules_saved_elsewhere_reach_a_running_session_once() {
     let mut c = Client::start(&v, tmp.path(), false);
     let (_, out) = c.call("list_memories", json!({}), "accept");
     assert!(!out.contains("new since"), "{out}");
-    let rule = |name: &str, kind: &str| Memory { name: name.into(), kind: kind.into(), body: "Use tabs.".into(), ..Default::default() };
+    let rule = |name: &str, kind: &str| Memory {
+        name: name.into(),
+        kind: kind.into(),
+        body: "Use tabs.".into(),
+        ..Default::default()
+    };
     v.remember(&rule("tabs", "feedback")).unwrap();
     v.remember(&rule("trip-notes", "note")).unwrap();
-    let (_, out) = c.call("remember", json!({"name": "my-rule", "content": "Mine.", "type": "feedback"}), "accept");
+    let (_, out) = c.call(
+        "remember",
+        json!({"name": "my-rule", "content": "Mine.", "type": "feedback"}),
+        "accept",
+    );
     let lines: Vec<&str> = out.lines().collect();
-    assert!(lines[0].starts_with("🦛 hippo remembered `my-rule`"), "{out}");
-    assert_eq!(lines[1], "🦛 new since this session started: tabs. `recall` them: they may change how you should work.");
+    assert!(
+        lines[0].starts_with("🦛 hippo remembered `my-rule`"),
+        "{out}"
+    );
+    assert_eq!(
+        lines[1],
+        "🦛 new since this session started: tabs. `recall` them: they may change how you should work."
+    );
     v.remember(&rule("tabs", "feedback")).unwrap();
     v.remember(&rule("tabs-too", "user")).unwrap();
     let (_, out) = c.call("list_memories", json!({}), "accept");
-    assert!(out.lines().nth(1).unwrap().contains("new since this session started: tabs-too."), "{out}");
+    assert!(
+        out.lines()
+            .nth(1)
+            .unwrap()
+            .contains("new since this session started: tabs-too."),
+        "{out}"
+    );
     let (_, out) = c.call("list_memories", json!({}), "accept");
     assert!(!out.contains("new since"), "{out}");
 }
@@ -226,29 +341,80 @@ fn rules_saved_elsewhere_reach_a_running_session_once() {
 fn handoffs_replace_the_last_one_on_their_topic_without_review() {
     let (tmp, v) = setup();
     let mut c = Client::start(&v, tmp.path(), false);
-    let (_, out) = c.call("handoff", json!({"topic": "0.9 release", "content": "Tagging next."}), "accept");
-    let key = hippo::project::Registry::load(&v.root).unwrap().projects.into_keys().next().unwrap();
+    let (_, out) = c.call(
+        "handoff",
+        json!({"topic": "0.9 release", "content": "Tagging next."}),
+        "accept",
+    );
+    let key = hippo::project::Registry::load(&v.root)
+        .unwrap()
+        .projects
+        .into_keys()
+        .next()
+        .unwrap();
     let name = format!("{key}-handoff-0-9-release");
-    assert!(out.starts_with(&format!("🦛 hippo handoff `{name}` saved · only in project {key} · ")) && !out.contains("replaces"), "{out}");
+    assert!(
+        out.starts_with(&format!(
+            "🦛 hippo handoff `{name}` saved · only in project {key} · "
+        )) && !out.contains("replaces"),
+        "{out}"
+    );
     let m = v.read_memory(&name).unwrap();
-    assert_eq!((m.kind.as_str(), m.description.as_str(), m.status()), ("handoff", "0.9 release", None));
+    assert_eq!(
+        (m.kind.as_str(), m.description.as_str(), m.status()),
+        ("handoff", "0.9 release", None)
+    );
     assert_eq!(m.extra.get("visibility"), Some(&format!("project:{key}")));
     assert_eq!(m.extra.get("by").map(String::as_str), Some("test"));
 
-    let (_, out) = c.call("handoff", json!({"topic": "0.9 release", "content": "Tagged; publish wheels."}), "accept");
+    let (_, out) = c.call(
+        "handoff",
+        json!({"topic": "0.9 release", "content": "Tagged; publish wheels."}),
+        "accept",
+    );
     assert!(out.contains("replaces the last one on this topic"), "{out}");
-    assert_eq!(v.read_memory(&name).unwrap().body.trim(), "Tagged; publish wheels.");
+    assert_eq!(
+        v.read_memory(&name).unwrap().body.trim(),
+        "Tagged; publish wheels."
+    );
     let log = std::fs::read_to_string(v.root.join(".hippo/log.jsonl")).unwrap();
-    assert!(log.lines().rfind(|l| l.contains("\"action\":\"handoff\"")).unwrap().contains("\"new\":false"), "{log}");
-    let (_, out) = c.call("handoff", json!({"topic": format!("{key} 0.9 release"), "content": "Wheels out."}), "accept");
-    assert!(out.contains(&format!("`{name}`")) && out.contains("replaces"), "{out}");
+    assert!(
+        log.lines()
+            .rfind(|l| l.contains("\"action\":\"handoff\""))
+            .unwrap()
+            .contains("\"new\":false"),
+        "{log}"
+    );
+    let (_, out) = c.call(
+        "handoff",
+        json!({"topic": format!("{key} 0.9 release"), "content": "Wheels out."}),
+        "accept",
+    );
+    assert!(
+        out.contains(&format!("`{name}`")) && out.contains("replaces"),
+        "{out}"
+    );
     let (_, out) = c.call("pending_changes", json!({}), "accept");
     assert!(out.starts_with("🦛 hippo 0 change(s) waiting"), "{out}");
 
-    let (_, out) = c.call("remember", json!({"name": "release-state", "content": "Tagging.", "type": "handoff"}), "accept");
-    assert!(out.contains("use the `handoff` tool") && v.read_memory("release-state").is_err(), "{out}");
-    let (_, out) = c.call("handoff", json!({"topic": "x", "content": "y", "project": "nope"}), "accept");
-    assert!(out.contains(&format!("no project `nope` here; this folder's: {key}")), "{out}");
+    let (_, out) = c.call(
+        "remember",
+        json!({"name": "release-state", "content": "Tagging.", "type": "handoff"}),
+        "accept",
+    );
+    assert!(
+        out.contains("use the `handoff` tool") && v.read_memory("release-state").is_err(),
+        "{out}"
+    );
+    let (_, out) = c.call(
+        "handoff",
+        json!({"topic": "x", "content": "y", "project": "nope"}),
+        "accept",
+    );
+    assert!(
+        out.contains(&format!("no project `nope` here; this folder's: {key}")),
+        "{out}"
+    );
 }
 
 #[test]
@@ -256,19 +422,60 @@ fn a_folder_in_several_projects_names_the_handoff_project() {
     let (tmp, v) = setup();
     let dir = tmp.path().canonicalize().unwrap();
     let git = |args: &[&str]| {
-        let out = Command::new("git").arg("-C").arg(&dir).args(args).env("GIT_CONFIG_GLOBAL", "/dev/null").output().unwrap();
+        let out = Command::new("git")
+            .arg("-C")
+            .arg(&dir)
+            .args(args)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .output()
+            .unwrap();
         assert!(out.status.success());
         String::from_utf8(out.stdout).unwrap().trim().to_string()
     };
     git(&["init", "-q"]);
-    git(&["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "root"]);
-    let id = hippo::project::Ident { dir: dir.clone(), toplevel: Some(dir.clone()), roots: vec![git(&["rev-parse", "HEAD"])] };
-    v.update_registry("link", |r| r.learn("engine", &id) | r.learn("bindings", &id)).unwrap();
+    git(&[
+        "-c",
+        "user.name=t",
+        "-c",
+        "user.email=t@t",
+        "-c",
+        "commit.gpgsign=false",
+        "commit",
+        "-q",
+        "--allow-empty",
+        "-m",
+        "root",
+    ]);
+    let id = hippo::project::Ident {
+        dir: dir.clone(),
+        toplevel: Some(dir.clone()),
+        roots: vec![git(&["rev-parse", "HEAD"])],
+    };
+    v.update_registry("link", |r| {
+        r.learn("engine", &id) | r.learn("bindings", &id)
+    })
+    .unwrap();
     let mut c = Client::start(&v, tmp.path(), false);
-    let (_, out) = c.call("handoff", json!({"topic": "ci", "content": "Fixing the macOS job."}), "accept");
-    assert!(out.contains("this folder is in several projects (bindings, engine): say which with `project`"), "{out}");
-    let (_, out) = c.call("handoff", json!({"topic": "ci", "content": "Fixing the macOS job.", "project": "engine"}), "accept");
-    assert!(out.contains("handoff `engine-handoff-ci` saved · only in project engine"), "{out}");
+    let (_, out) = c.call(
+        "handoff",
+        json!({"topic": "ci", "content": "Fixing the macOS job."}),
+        "accept",
+    );
+    assert!(
+        out.contains(
+            "this folder is in several projects (bindings, engine): say which with `project`"
+        ),
+        "{out}"
+    );
+    let (_, out) = c.call(
+        "handoff",
+        json!({"topic": "ci", "content": "Fixing the macOS job.", "project": "engine"}),
+        "accept",
+    );
+    assert!(
+        out.contains("handoff `engine-handoff-ci` saved · only in project engine"),
+        "{out}"
+    );
 }
 
 #[test]
@@ -282,8 +489,20 @@ fn a_rename_and_an_edit_go_in_one_change() {
         let (shown, out) = c.call("propose_changes", ops.clone(), "accept");
         assert_eq!(shown.is_some(), dialogs, "{out}");
         let m = v.read_memory("commit-style").unwrap();
-        assert_eq!((m.kind.as_str(), m.body.trim(), m.needs_review()), ("feedback", "Conventional commits, short subjects.", !dialogs), "{out}");
-        assert_eq!(v.read_memory("pr-style").is_ok(), !dialogs, "pending removal until reviewed");
+        assert_eq!(
+            (m.kind.as_str(), m.body.trim(), m.needs_review()),
+            (
+                "feedback",
+                "Conventional commits, short subjects.",
+                !dialogs
+            ),
+            "{out}"
+        );
+        assert_eq!(
+            v.read_memory("pr-style").is_ok(),
+            !dialogs,
+            "pending removal until reviewed"
+        );
     }
 }
 
@@ -297,7 +516,12 @@ fn an_invalid_batch_is_refused_before_any_dialog() {
         {"title": "edit", "ops": [{"op": "write", "name": "commit-style", "content": "Short subjects."}]}]});
     let (shown, out) = c.call("propose_changes", ops, "accept");
     assert!(shown.is_none(), "{shown:?}");
-    assert!(out.contains("`commit-style` is in two changes: put every op on one memory in the same change"), "{out}");
+    assert!(
+        out.contains(
+            "`commit-style` is in two changes: put every op on one memory in the same change"
+        ),
+        "{out}"
+    );
     assert_eq!(v.git.head_fast().unwrap(), head);
 }
 
@@ -305,11 +529,21 @@ fn an_invalid_batch_is_refused_before_any_dialog() {
 fn recall_reads_several_memories_in_one_call() {
     let (tmp, v) = setup();
     let mut c = Client::start(&v, tmp.path(), false);
-    let (_, out) = c.call("recall", json!({"names": ["pr-style", "atomic-prs"], "review": true}), "accept");
+    let (_, out) = c.call(
+        "recall",
+        json!({"names": ["pr-style", "atomic-prs"], "review": true}),
+        "accept",
+    );
     assert!(out.starts_with("🦛 hippo recalled `pr-style`"), "{out}");
-    assert!(out.contains("name: pr-style") && out.contains("name: atomic-prs"), "{out}");
+    assert!(
+        out.contains("name: pr-style") && out.contains("name: atomic-prs"),
+        "{out}"
+    );
     let (_, out) = c.call("recall", json!({"name": "pr-style"}), "accept");
-    assert!(out.contains("name: pr-style") && !out.contains("name: atomic-prs"), "{out}");
+    assert!(
+        out.contains("name: pr-style") && !out.contains("name: atomic-prs"),
+        "{out}"
+    );
 }
 
 #[test]
@@ -318,15 +552,51 @@ fn remember_sets_triggers_and_refuses_ones_that_match_everything() {
     let mut c = Client::start(&v, tmp.path(), false);
     let (_, out) = c.call("remember", json!({"name": "laptop", "content": "Key-only ssh.", "triggers": ["pop-os", "192\\.168\\.1\\.157"]}), "accept");
     assert!(out.contains("remembered"), "{out}");
-    assert_eq!(v.read_memory("laptop").unwrap().extra.get("triggers").map(String::as_str), Some("pop-os|192\\.168\\.1\\.157"));
+    assert_eq!(
+        v.read_memory("laptop")
+            .unwrap()
+            .extra
+            .get("triggers")
+            .map(String::as_str),
+        Some("pop-os|192\\.168\\.1\\.157")
+    );
     c.call("recall", json!({"name": "laptop"}), "accept");
     let (_, out) = c.call("list_memories", json!({"review": true}), "accept");
-    assert!(out.contains(" · 1 reads in 30 days · triggers: `pop-os|192\\.168\\.1\\.157`"), "{out}");
-    assert!(out.contains("- pr-style [feedback]  · 0 reads in 30 days · no triggers"), "{out}");
-    let (_, out) = c.call("remember", json!({"name": "laptop", "content": "Key-only ssh, no sudo."}), "accept");
-    assert!(v.read_memory("laptop").unwrap().extra.contains_key("triggers"), "kept when not given: {out}");
-    let (_, out) = c.call("remember", json!({"name": "laptop", "content": "Key-only ssh.", "triggers": [".*"]}), "accept");
+    assert!(
+        out.contains(" · 1 reads in 30 days · triggers: `pop-os|192\\.168\\.1\\.157`"),
+        "{out}"
+    );
+    assert!(
+        out.contains("- pr-style [feedback]  · 0 reads in 30 days · no triggers"),
+        "{out}"
+    );
+    let (_, out) = c.call(
+        "remember",
+        json!({"name": "laptop", "content": "Key-only ssh, no sudo."}),
+        "accept",
+    );
+    assert!(
+        v.read_memory("laptop")
+            .unwrap()
+            .extra
+            .contains_key("triggers"),
+        "kept when not given: {out}"
+    );
+    let (_, out) = c.call(
+        "remember",
+        json!({"name": "laptop", "content": "Key-only ssh.", "triggers": [".*"]}),
+        "accept",
+    );
     assert!(out.contains("would match everything"), "{out}");
-    c.call("remember", json!({"name": "laptop", "content": "Key-only ssh.", "triggers": []}), "accept");
-    assert!(!v.read_memory("laptop").unwrap().extra.contains_key("triggers"));
+    c.call(
+        "remember",
+        json!({"name": "laptop", "content": "Key-only ssh.", "triggers": []}),
+        "accept",
+    );
+    assert!(
+        !v.read_memory("laptop")
+            .unwrap()
+            .extra
+            .contains_key("triggers")
+    );
 }

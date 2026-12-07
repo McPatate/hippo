@@ -21,7 +21,11 @@ pub fn record(vault: &Path, action: &str, details: Value) {
     if std::fs::metadata(&path).is_ok_and(|m| m.len() > CAP) {
         let _ = std::fs::rename(&path, path.with_file_name("log.1.jsonl"));
     }
-    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+    {
         // One write per line: concurrent sessions append to the same file.
         let _ = f.write_all(format!("{entry}\n").as_bytes());
     }
@@ -31,5 +35,8 @@ pub fn record(vault: &Path, action: &str, details: Value) {
 pub fn tail(vault: &Path, n: usize) -> Vec<Value> {
     let text = std::fs::read_to_string(vault.join(".hippo").join("log.jsonl")).unwrap_or_default();
     let lines: Vec<&str> = text.lines().collect();
-    lines[lines.len().saturating_sub(n)..].iter().filter_map(|l| serde_json::from_str(l).ok()).collect()
+    lines[lines.len().saturating_sub(n)..]
+        .iter()
+        .filter_map(|l| serde_json::from_str(l).ok())
+        .collect()
 }

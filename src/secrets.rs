@@ -28,8 +28,14 @@ static PATTERNS: LazyLock<Vec<(&'static str, Regex)>> = LazyLock::new(|| {
     [
         ("Hugging Face token", r"\bhf_[A-Za-z0-9]{30,}\b"),
         ("Anthropic API key", r"\bsk-ant-[A-Za-z0-9_-]{20,}"),
-        ("OpenAI API key", r"\bsk-(?:proj-|svcacct-)?[A-Za-z0-9_-]{20,}"),
-        ("GitHub token", r"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{36}\b|\bgithub_pat_[A-Za-z0-9_]{22,}"),
+        (
+            "OpenAI API key",
+            r"\bsk-(?:proj-|svcacct-)?[A-Za-z0-9_-]{20,}",
+        ),
+        (
+            "GitHub token",
+            r"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{36}\b|\bgithub_pat_[A-Za-z0-9_]{22,}",
+        ),
         ("GitLab token", r"\bglpat-[A-Za-z0-9_-]{20,}"),
         ("AWS access key", r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b"),
         ("Slack token", r"\bxox[abprs]-[A-Za-z0-9-]{10,}"),
@@ -37,8 +43,14 @@ static PATTERNS: LazyLock<Vec<(&'static str, Regex)>> = LazyLock::new(|| {
         ("Google API key", r"\bAIza[0-9A-Za-z_-]{35}"),
         ("age secret key", r"AGE-SECRET-KEY-1[0-9A-Z]{50,}"),
         ("private key", r"-----BEGIN [A-Z ]*PRIVATE KEY-----"),
-        ("JWT", r"\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}"),
-        ("URL with password", r"[a-z][a-z0-9+.-]*://[^\s:/@]+:([^\s/@]{6,})@"),
+        (
+            "JWT",
+            r"\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}",
+        ),
+        (
+            "URL with password",
+            r"[a-z][a-z0-9+.-]*://[^\s:/@]+:([^\s/@]{6,})@",
+        ),
     ]
     .into_iter()
     .map(|(k, p)| (k, Regex::new(p).unwrap()))
@@ -74,24 +86,46 @@ fn entropy(s: &str) -> f64 {
 
 fn looks_random(s: &str) -> bool {
     // Paths, repo ids and slugs (`org/repo/Model-7B-Instruct`) are judged by their longest part.
-    if s.split(['/', '-', '_', '.']).map(str::len).max().unwrap_or(0) < 24 {
+    if s.split(['/', '-', '_', '.'])
+        .map(str::len)
+        .max()
+        .unwrap_or(0)
+        < 24
+    {
         return false;
     }
-    let (up, low, dig) = (s.chars().any(|c| c.is_ascii_uppercase()), s.chars().any(|c| c.is_ascii_lowercase()), s.chars().any(|c| c.is_ascii_digit()));
+    let (up, low, dig) = (
+        s.chars().any(|c| c.is_ascii_uppercase()),
+        s.chars().any(|c| c.is_ascii_lowercase()),
+        s.chars().any(|c| c.is_ascii_digit()),
+    );
     let hex = s.chars().all(|c| c.is_ascii_hexdigit());
     up && low && dig && !hex && entropy(s) >= 4.2
 }
 
 fn is_placeholder(v: &str) -> bool {
     let l = v.to_lowercase();
-    ["<", ">", "...", "…", "xxx", "${", "{{", "redacted", "example", "changeme", "your_", "your-", "******"].iter().any(|p| l.contains(p))
+    [
+        "<", ">", "...", "…", "xxx", "${", "{{", "redacted", "example", "changeme", "your_",
+        "your-", "******",
+    ]
+    .iter()
+    .any(|p| l.contains(p))
 }
 
 /// Fast offline scan of one text.
 pub fn heuristic(text: &str) -> Vec<Finding> {
     let mut out = vec![];
     for (i, line) in text.lines().enumerate() {
-        let mut hit = |kind: &str, m: &str| out.push(Finding { kind: kind.into(), file: None, line: Some(i + 1), preview: redact(m), source: "heuristic".into() });
+        let mut hit = |kind: &str, m: &str| {
+            out.push(Finding {
+                kind: kind.into(),
+                file: None,
+                line: Some(i + 1),
+                preview: redact(m),
+                source: "heuristic".into(),
+            })
+        };
         let mut matched = false;
         for (kind, re) in PATTERNS.iter() {
             if let Some(m) = re.find(line) {
@@ -106,7 +140,10 @@ pub fn heuristic(text: &str) -> Vec<Finding> {
         }
         if let Some(c) = ASSIGNMENT.captures(line) {
             let v = c.get(1).unwrap().as_str();
-            if !is_placeholder(v) && v.chars().any(|c| c.is_ascii_digit() || !c.is_alphanumeric()) {
+            if !is_placeholder(v)
+                && v.chars()
+                    .any(|c| c.is_ascii_digit() || !c.is_alphanumeric())
+            {
                 hit("credential assignment", v);
                 continue;
             }
@@ -122,7 +159,10 @@ pub fn heuristic(text: &str) -> Vec<Finding> {
 }
 
 pub fn trufflehog_available() -> bool {
-    Command::new("trufflehog").arg("--version").output().is_ok_and(|o| o.status.success())
+    Command::new("trufflehog")
+        .arg("--version")
+        .output()
+        .is_ok_and(|o| o.status.success())
 }
 
 #[derive(Deserialize)]
@@ -139,18 +179,40 @@ fn run_trufflehog(args: &[&str]) -> Result<Option<Vec<Finding>>> {
     if !trufflehog_available() {
         return Ok(None);
     }
-    let out = Command::new("trufflehog").args(args).args(["--no-verification", "--no-update", "--json", "--log-level=-1"]).output()?;
+    let out = Command::new("trufflehog")
+        .args(args)
+        .args([
+            "--no-verification",
+            "--no-update",
+            "--json",
+            "--log-level=-1",
+        ])
+        .output()?;
     let mut findings = vec![];
     for line in String::from_utf8_lossy(&out.stdout).lines() {
-        let Ok(f) = serde_json::from_str::<TfFinding>(line) else { continue };
+        let Ok(f) = serde_json::from_str::<TfFinding>(line) else {
+            continue;
+        };
         let data = &f.meta["Data"];
         let (file, line) = if let Some(g) = data.get("Git") {
-            (g["file"].as_str().map(str::to_string), g["line"].as_u64().map(|l| l as usize))
+            (
+                g["file"].as_str().map(str::to_string),
+                g["line"].as_u64().map(|l| l as usize),
+            )
         } else {
             let fs = &data["Filesystem"];
-            (fs["file"].as_str().map(str::to_string), fs["line"].as_u64().map(|l| l as usize))
+            (
+                fs["file"].as_str().map(str::to_string),
+                fs["line"].as_u64().map(|l| l as usize),
+            )
         };
-        findings.push(Finding { kind: f.detector, file, line, preview: redact(&f.raw), source: "trufflehog".into() });
+        findings.push(Finding {
+            kind: f.detector,
+            file,
+            line,
+            preview: redact(&f.raw),
+            source: "trufflehog".into(),
+        });
     }
     Ok(Some(findings))
 }
@@ -222,7 +284,11 @@ mod tests {
             "model ai/org/Qwen3-Coder-30B-A3B-Instruct-2507 on b200",
         ];
         for c in cases {
-            assert!(heuristic(c).is_empty(), "false positive: {c} → {:?}", heuristic(c));
+            assert!(
+                heuristic(c).is_empty(),
+                "false positive: {c} → {:?}",
+                heuristic(c)
+            );
         }
     }
 
@@ -239,7 +305,10 @@ fn findings_path(vault: &Path) -> std::path::PathBuf {
 
 /// Findings from background scans, `.hippo/secrets.json` (redacted previews only).
 pub fn load_findings(vault: &Path) -> Vec<Finding> {
-    std::fs::read_to_string(findings_path(vault)).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+    std::fs::read_to_string(findings_path(vault))
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default()
 }
 
 pub fn record_findings(vault: &Path, found: Vec<Finding>) -> Result<()> {
@@ -252,7 +321,10 @@ pub fn record_findings(vault: &Path, found: Vec<Finding>) -> Result<()> {
             all.push(f);
         }
     }
-    crate::util::atomic_write(&findings_path(vault), serde_json::to_string_pretty(&all)?.as_bytes())
+    crate::util::atomic_write(
+        &findings_path(vault),
+        serde_json::to_string_pretty(&all)?.as_bytes(),
+    )
 }
 
 pub fn clear_findings(vault: &Path) -> Result<()> {

@@ -15,7 +15,11 @@ use std::io::{BufRead, IsTerminal, Read, Write};
 use std::path::PathBuf;
 
 #[derive(Parser)]
-#[command(name = "hippo", version, about = "🦛 Your AI memory as plain files you own — encrypted, backed up, portable.")]
+#[command(
+    name = "hippo",
+    version,
+    about = "🦛 Your AI memory as plain files you own — encrypted, backed up, portable."
+)]
 struct Cli {
     /// Vault folder (default: from ~/.hippo/config.toml, else ~/.hippo/memory)
     #[arg(long, global = true, env = "HIPPO_VAULT")]
@@ -266,12 +270,21 @@ impl Out {
 
     /// Scoped to the agent's working folder, whatever its review status.
     fn in_scope(&self, v: &Vault, m: &Memory) -> bool {
-        self.sees_all() || m.visible_in(self.scope.get_or_init(|| hippo::project::Scope::here(v, &std::env::current_dir().unwrap_or_default())))
+        self.sees_all()
+            || m.visible_in(self.scope.get_or_init(|| {
+                hippo::project::Scope::here(v, &std::env::current_dir().unwrap_or_default())
+            }))
     }
 
     /// A pending change this caller may review: its memories seen here before or after it.
     fn sees_change(&self, v: &Vault, p: &Pending) -> bool {
-        self.sees_all() || p.visible_in(v, self.scope.get_or_init(|| hippo::project::Scope::here(v, &std::env::current_dir().unwrap_or_default())))
+        self.sees_all()
+            || p.visible_in(
+                v,
+                self.scope.get_or_init(|| {
+                    hippo::project::Scope::here(v, &std::env::current_dir().unwrap_or_default())
+                }),
+            )
     }
 
     /// Who is writing: `None` for the user, else the agent (its changes wait for review).
@@ -309,13 +322,18 @@ fn vault_path(cli: &Cli) -> Result<PathBuf> {
     if let Some(v) = &cli.vault {
         return Ok(v.clone());
     }
-    Ok(GlobalConfig::load()?.default_vault.unwrap_or_else(config::default_vault_path))
+    Ok(GlobalConfig::load()?
+        .default_vault
+        .unwrap_or_else(config::default_vault_path))
 }
 
 fn open_vault(cli: &Cli) -> Result<Vault> {
     let p = vault_path(cli)?;
     if !p.exists() {
-        bail!("no vault at {}\n  → Create one with `hippo init`, or restore one with `hippo restore <bucket>`", pretty_path(&p));
+        bail!(
+            "no vault at {}\n  → Create one with `hippo init`, or restore one with `hippo restore <bucket>`",
+            pretty_path(&p)
+        );
     }
     Vault::open(&p)
 }
@@ -326,7 +344,11 @@ fn prompt(question: &str, default: &str) -> Result<String> {
     let mut line = String::new();
     std::io::stdin().lock().read_line(&mut line)?;
     let line = line.trim();
-    Ok(if line.is_empty() { default.to_string() } else { line.to_string() })
+    Ok(if line.is_empty() {
+        default.to_string()
+    } else {
+        line.to_string()
+    })
 }
 
 fn confirm(question: &str) -> Result<bool> {
@@ -360,7 +382,12 @@ async fn setup_remote(out: &Out, target: &str) -> Result<RemoteConfig> {
             .send()
             .await
             .map_err(|e| anyhow::anyhow!("cannot create bucket {bucket}: {e}\n  → Check `hf auth login` uses a token with write access"))?;
-        let info = client.bucket(owner, name).info().send().await.map_err(|e| anyhow::anyhow!("cannot read bucket {bucket}: {e}"))?;
+        let info = client
+            .bucket(owner, name)
+            .info()
+            .send()
+            .await
+            .map_err(|e| anyhow::anyhow!("cannot read bucket {bucket}: {e}"))?;
         if !info.private {
             out.say(yellow(&format!("⚠️  bucket {bucket} is PUBLIC. Data is encrypted, but make it private: `hf buckets settings {bucket} --private`")));
         }
@@ -380,10 +407,17 @@ fn read_body(agent: bool, message: Option<String>, existing: Option<&str>) -> Re
     if agent {
         bail!("no content given\n  → pass -m \"...\" or pipe the content on stdin");
     }
-    let editor = std::env::var("VISUAL").or_else(|_| std::env::var("EDITOR")).unwrap_or_else(|_| "vi".into());
+    let editor = std::env::var("VISUAL")
+        .or_else(|_| std::env::var("EDITOR"))
+        .unwrap_or_else(|_| "vi".into());
     let tmp = std::env::temp_dir().join(format!("hippo-{}.md", hippo::util::random_hex(4)));
     std::fs::write(&tmp, existing.unwrap_or(""))?;
-    let status = std::process::Command::new("sh").arg("-c").arg(format!("{editor} \"$1\"")).arg("sh").arg(&tmp).status()?;
+    let status = std::process::Command::new("sh")
+        .arg("-c")
+        .arg(format!("{editor} \"$1\""))
+        .arg("sh")
+        .arg(&tmp)
+        .status()?;
     let body = std::fs::read_to_string(&tmp)?;
     let _ = std::fs::remove_file(&tmp);
     if !status.success() {
@@ -402,11 +436,21 @@ fn page_review(v: &Vault, diff: &str, n: usize) -> Result<Option<bool>> {
     std::fs::write(&text, diff)?;
     let s = if n == 1 { "" } else { "s" };
     // `?`, `:`, `.` and `%` mean something in a less prompt.
-    let prompt = format!(" Apply {n} change{s}?  y apply all · n undo all · q later ").replace('?', "\\?").replace(':', "\\:").replace('.', "\\.");
+    let prompt = format!(" Apply {n} change{s}?  y apply all · n undo all · q later ")
+        .replace('?', "\\?")
+        .replace(':', "\\:")
+        .replace('.', "\\.");
     let status = std::process::Command::new("less")
         .env("LESSCHARSET", "utf-8")
         .arg(format!("--lesskey-src={}", keys.display()))
-        .args(["-R", "--mouse", "--use-color", "-DPky", "-~", &format!("-Ps{prompt}")])
+        .args([
+            "-R",
+            "--mouse",
+            "--use-color",
+            "-DPky",
+            "-~",
+            &format!("-Ps{prompt}"),
+        ])
         .arg(&text)
         .status();
     let _ = std::fs::remove_dir_all(&dir);
@@ -452,19 +496,33 @@ fn claude_follows(v: &Vault, out: &Out) {
         return;
     }
     match hippo::import::write_back_claude(v, &from) {
-        Ok(w) if !w.updated.is_empty() || !w.removed.is_empty() => {
-            out.say(format!("{} Claude Code's memory follows: {} updated, {} removed", green("✓"), w.updated.len(), w.removed.len()))
-        }
+        Ok(w) if !w.updated.is_empty() || !w.removed.is_empty() => out.say(format!(
+            "{} Claude Code's memory follows: {} updated, {} removed",
+            green("✓"),
+            w.updated.len(),
+            w.removed.len()
+        )),
         Ok(_) => {}
-        Err(e) => out.say(yellow(&format!("Claude Code's memory files not updated: {e:#}"))),
+        Err(e) => out.say(yellow(&format!(
+            "Claude Code's memory files not updated: {e:#}"
+        ))),
     }
 }
 
-async fn import_claude(v: &Vault, from: &std::path::Path, dry_run: bool, agent: Option<&str>) -> Result<ImportReport> {
+async fn import_claude(
+    v: &Vault,
+    from: &std::path::Path,
+    dry_run: bool,
+    agent: Option<&str>,
+) -> Result<ImportReport> {
     use hippo::import::{Status, count};
     let (plans, commit) = hippo::import::plan_and_import_claude(v, from, dry_run, agent)?;
     if commit.is_some() {
-        hippo::log::record(&v.root, "import", json!({"source": "claude-code", "new": count(&plans, Status::New), "updated": count(&plans, Status::Updated)}));
+        hippo::log::record(
+            &v.root,
+            "import",
+            json!({"source": "claude-code", "new": count(&plans, Status::New), "updated": count(&plans, Status::Updated)}),
+        );
     }
     let mut backup_seq = None;
     if commit.is_some() && v.config.remote.is_some() {
@@ -484,18 +542,41 @@ async fn import_claude(v: &Vault, from: &std::path::Path, dry_run: bool, agent: 
 
 /// Vaults already in `target` (empty if the bucket doesn't exist yet or can't be listed).
 async fn existing_vaults(target: &str) -> Vec<hippo::backup::VaultManifest> {
-    let Ok(rc) = RemoteConfig::parse(target) else { return vec![] };
-    let Ok(remote) = Remote::open(&rc) else { return vec![] };
+    let Ok(rc) = RemoteConfig::parse(target) else {
+        return vec![];
+    };
+    let Ok(remote) = Remote::open(&rc) else {
+        return vec![];
+    };
     backup::list_vaults(&remote).await.unwrap_or_default()
 }
 
-async fn cmd_init(out: &Out, cli: &Cli, path: Option<PathBuf>, remote: Option<String>, no_remote: bool, yes: bool) -> Result<()> {
+async fn cmd_init(
+    out: &Out,
+    cli: &Cli,
+    path: Option<PathBuf>,
+    remote: Option<String>,
+    no_remote: bool,
+    yes: bool,
+) -> Result<()> {
     let interactive = !yes && !out.agent && std::io::stdin().is_terminal();
     let ask = |q: &str| -> Result<bool> { if interactive { confirm(q) } else { Ok(true) } };
-    out.say(format!("\n  {} — your memory, your files, your keys.\n", bold("🦛 hippo")));
+    out.say(format!(
+        "\n  {} — your memory, your files, your keys.\n",
+        bold("🦛 hippo")
+    ));
 
-    let default_path = path.or(cli.vault.clone()).unwrap_or_else(config::default_vault_path);
-    let path = if interactive { expand_tilde(&prompt("Where should your vault live?", &pretty_path(&default_path))?) } else { default_path };
+    let default_path = path
+        .or(cli.vault.clone())
+        .unwrap_or_else(config::default_vault_path);
+    let path = if interactive {
+        expand_tilde(&prompt(
+            "Where should your vault live?",
+            &pretty_path(&default_path),
+        )?)
+    } else {
+        default_path
+    };
     let kp = config::key_path();
     let mut key_created = false;
     let mut outcome = "created";
@@ -504,7 +585,11 @@ async fn cmd_init(out: &Out, cli: &Cli, path: Option<PathBuf>, remote: Option<St
     let vault = if hippo::config::VaultConfig::load(&path).is_ok() {
         // Re-running init on a set-up machine is fine: skip to the integration steps.
         outcome = "existing";
-        out.say(format!("  {} vault already set up at {}", green("✓"), pretty_path(&path)));
+        out.say(format!(
+            "  {} vault already set up at {}",
+            green("✓"),
+            pretty_path(&path)
+        ));
         Vault::open(&path)?
     } else {
         // Where would backups go?
@@ -514,15 +599,25 @@ async fn cmd_init(out: &Out, cli: &Cli, path: Option<PathBuf>, remote: Option<St
             Some(r)
         } else {
             let mut who = hf_username().await;
-            if who.is_err() && interactive && hippo::auth::client_id().is_some() && confirm("Sign in with Hugging Face to enable encrypted backups?")? {
+            if who.is_err()
+                && interactive
+                && hippo::auth::client_id().is_some()
+                && confirm("Sign in with Hugging Face to enable encrypted backups?")?
+            {
                 login(out, !hippo::auth::can_open_browser()).await?;
                 who = hf_username().await;
             }
             match who {
                 Ok(user) => Some(format!("{user}/hippo")),
                 Err(e) => {
-                    out.say(format!("  {} backups not configured: {}", yellow("!"), e.to_string().lines().next().unwrap_or("")));
-                    out.say("    → later: `hf auth login` then `hippo remote set <username>/hippo`");
+                    out.say(format!(
+                        "  {} backups not configured: {}",
+                        yellow("!"),
+                        e.to_string().lines().next().unwrap_or("")
+                    ));
+                    out.say(
+                        "    → later: `hf auth login` then `hippo remote set <username>/hippo`",
+                    );
                     None
                 }
             }
@@ -532,30 +627,68 @@ async fn cmd_init(out: &Out, cli: &Cli, path: Option<PathBuf>, remote: Option<St
             None => vec![],
         };
         let key = kp.exists().then(|| Key::load(&kp)).transpose()?;
-        let mine = key.as_ref().and_then(|k| found.iter().find(|m| m.recipient == k.recipient()));
+        let mine = key
+            .as_ref()
+            .and_then(|k| found.iter().find(|m| m.recipient == k.recipient()));
 
         if let (Some(t), Some(k), Some(m)) = (&target, &key, mine) {
             // Recovery: this key's vault is already in the bucket.
-            out.say(format!("  {} found your vault in {} (created {})", green("✓"), RemoteConfig::parse(t)?.display(), m.created_at.format("%Y-%m-%d")));
+            out.say(format!(
+                "  {} found your vault in {} (created {})",
+                green("✓"),
+                RemoteConfig::parse(t)?.display(),
+                m.created_at.format("%Y-%m-%d")
+            ));
             if !ask("Restore it here?")? {
-                bail!("not restoring, nothing changed\n  → Pick another vault location, or `hippo init --no-remote` for a separate local vault");
+                bail!(
+                    "not restoring, nothing changed\n  → Pick another vault location, or `hippo init --no-remote` for a separate local vault"
+                );
             }
             let rc = RemoteConfig::parse(t)?;
-            let r = backup::restore(&Remote::open(&rc)?, &rc, k, &path, backup::RestoreOptions { vault_id: Some(m.vault_id.clone()), device: None }).await?;
+            let r = backup::restore(
+                &Remote::open(&rc)?,
+                &rc,
+                k,
+                &path,
+                backup::RestoreOptions {
+                    vault_id: Some(m.vault_id.clone()),
+                    device: None,
+                },
+            )
+            .await?;
             outcome = "restored";
-            out.say(format!("  {} restored {} memories from {} backup(s)", green("✓"), r.vault.list()?.len(), r.bundles));
+            out.say(format!(
+                "  {} restored {} memories from {} backup(s)",
+                green("✓"),
+                r.vault.list()?.len(),
+                r.bundles
+            ));
             r.vault
         } else {
             if !found.is_empty() {
-                let why = if key.is_some() { "a different key" } else { "a key that isn't on this machine" };
-                out.say(yellow(&format!("  ⚠ {} has hippo backups encrypted to {why}.", target.as_deref().unwrap_or(""))));
-                out.say(format!("    If you have that key, put it at {} and rerun `hippo init`.", pretty_path(&kp)));
+                let why = if key.is_some() {
+                    "a different key"
+                } else {
+                    "a key that isn't on this machine"
+                };
+                out.say(yellow(&format!(
+                    "  ⚠ {} has hippo backups encrypted to {why}.",
+                    target.as_deref().unwrap_or("")
+                )));
+                out.say(format!(
+                    "    If you have that key, put it at {} and rerun `hippo init`.",
+                    pretty_path(&kp)
+                ));
                 if !interactive && !yes {
                     bail!(
                         "refusing to create a second vault next to existing backups\n  → Restore your key first, or rerun with --yes to create a new vault (old backups stay untouched)"
                     );
                 }
-                if interactive && !confirm_default_no("Create a new vault anyway? Old backups stay untouched.")? {
+                if interactive
+                    && !confirm_default_no(
+                        "Create a new vault anyway? Old backups stay untouched.",
+                    )?
+                {
                     bail!("nothing changed");
                 }
             }
@@ -567,21 +700,41 @@ async fn cmd_init(out: &Out, cli: &Cli, path: Option<PathBuf>, remote: Option<St
                 }
             };
             let mut vault = Vault::init(&path, &key)?;
-            out.say(format!("  {} vault created at {}", green("✓"), pretty_path(&path)));
+            out.say(format!(
+                "  {} vault created at {}",
+                green("✓"),
+                pretty_path(&path)
+            ));
             if key_created {
-                out.say(format!("  {} key created at {}\n", green("✓"), pretty_path(&kp)));
+                out.say(format!(
+                    "  {} key created at {}\n",
+                    green("✓"),
+                    pretty_path(&kp)
+                ));
                 out.say(format!("{}\n", yellow(ui::KEY_DISCLAIMER)));
             } else {
-                out.say(format!("  {} using existing key {}", green("✓"), pretty_path(&kp)));
+                out.say(format!(
+                    "  {} using existing key {}",
+                    green("✓"),
+                    pretty_path(&kp)
+                ));
             }
             if let Some(t) = target {
-                if ask(&format!("Back up (encrypted) to a private Hugging Face bucket {}?", bold(&t)))? {
+                if ask(&format!(
+                    "Back up (encrypted) to a private Hugging Face bucket {}?",
+                    bold(&t)
+                ))? {
                     let rc = setup_remote(out, &t).await?;
                     vault.config.remote = Some(rc.clone());
                     vault.config.save(&vault.root)?;
                     let r = backup::backup(&vault, &key, &Remote::open(&rc)?).await?;
                     first_backup = r.seq;
-                    out.say(format!("  {} first backup verified (#{}) in {}", green("✓"), r.seq.unwrap_or(0), rc.display()));
+                    out.say(format!(
+                        "  {} first backup verified (#{}) in {}",
+                        green("✓"),
+                        r.seq.unwrap_or(0),
+                        rc.display()
+                    ));
                 }
             }
             vault
@@ -598,9 +751,17 @@ async fn cmd_init(out: &Out, cli: &Cli, path: Option<PathBuf>, remote: Option<St
     if hippo::connect::claude_available() {
         if hippo::connect::mcp_connected() {
             out.say(format!("  {} Claude Code already connected", green("✓")));
-        } else if (interactive || yes) && ask("Connect Claude Code? (memory tools, memory instructions, status line)")? {
+        } else if (interactive || yes)
+            && ask("Connect Claude Code? (memory tools, memory instructions, status line)")?
+        {
             let r = hippo::connect::connect_claude(true, true)?;
-            out.say(format!("  {} Claude Code connected: MCP {} · instructions {} · status line {}", green("✓"), r.mcp, r.instructions, r.statusline));
+            out.say(format!(
+                "  {} Claude Code connected: MCP {} · instructions {} · status line {}",
+                green("✓"),
+                r.mcp,
+                r.instructions,
+                r.statusline
+            ));
             connected = Some(r);
         }
     }
@@ -608,9 +769,17 @@ async fn cmd_init(out: &Out, cli: &Cli, path: Option<PathBuf>, remote: Option<St
     if hippo::connect::pi::available() {
         if pi_connected {
             out.say(format!("  {} pi already connected", green("✓")));
-        } else if (interactive || yes) && ask("Connect pi? (memory tools, instructions, session context, footer)")? {
+        } else if (interactive || yes)
+            && ask("Connect pi? (memory tools, instructions, session context, footer)")?
+        {
             let r = hippo::connect::pi::connect(true)?;
-            out.say(format!("  {} pi connected: MCP {} · instructions {} · context {}", green("✓"), r.mcp, r.instructions, r.session_start));
+            out.say(format!(
+                "  {} pi connected: MCP {} · instructions {} · context {}",
+                green("✓"),
+                r.mcp,
+                r.instructions,
+                r.session_start
+            ));
             pi_connected = true;
         }
     }
@@ -620,9 +789,19 @@ async fn cmd_init(out: &Out, cli: &Cli, path: Option<PathBuf>, remote: Option<St
     if from.is_dir() {
         let plan = import_claude(&vault, &from, true, out.writer().as_deref()).await?;
         let todo = plan.new + plan.updated;
-        if todo > 0 && (interactive || yes) && ask(&format!("Import {todo} memories from Claude Code? (read-only: Claude's copies stay)"))? {
+        if todo > 0
+            && (interactive || yes)
+            && ask(&format!(
+                "Import {todo} memories from Claude Code? (read-only: Claude's copies stay)"
+            ))?
+        {
             let r = import_claude(&vault, &from, false, out.writer().as_deref()).await?;
-            out.say(format!("  {} imported {} new, {} updated", green("✓"), r.new, r.updated));
+            out.say(format!(
+                "  {} imported {} new, {} updated",
+                green("✓"),
+                r.new,
+                r.updated
+            ));
             imported = Some(r);
         } else if todo > 0 {
             // Not these: only what Claude writes from now on is collected.
@@ -665,7 +844,11 @@ async fn login(out: &Out, device: bool) -> Result<String> {
 }
 
 fn remote_for(v: &Vault) -> Result<(Key, Remote, RemoteConfig)> {
-    let rc = v.config.remote.clone().context("backups are not configured\n  → `hippo remote set <username>/hippo`")?;
+    let rc = v
+        .config
+        .remote
+        .clone()
+        .context("backups are not configured\n  → `hippo remote set <username>/hippo`")?;
     Ok((Key::load(&config::key_path())?, Remote::open(&rc)?, rc))
 }
 
@@ -706,7 +889,12 @@ async fn run(cli: &Cli, out: &Out) -> Result<()> {
         };
     };
     match cmd {
-        Cmd::Init { path, remote, no_remote, yes } => cmd_init(out, cli, path.clone(), remote.clone(), *no_remote, *yes).await,
+        Cmd::Init {
+            path,
+            remote,
+            no_remote,
+            yes,
+        } => cmd_init(out, cli, path.clone(), remote.clone(), *no_remote, *yes).await,
         Cmd::Status => {
             let v = open_vault(cli)?;
             let s = backup::status(&v)?;
@@ -736,7 +924,10 @@ async fn run(cli: &Cli, out: &Out) -> Result<()> {
                 (!s.is_empty()).then_some(s)
             });
             let Some(snap) = hippo::statusline::snapshot(&p) else {
-                println!("{}🦛 no vault · run `hippo init`", theirs.map(|t| format!("{t}  ")).unwrap_or_default());
+                println!(
+                    "{}🦛 no vault · run `hippo init`",
+                    theirs.map(|t| format!("{t}  ")).unwrap_or_default()
+                );
                 return Ok(());
             };
             if *pixel {
@@ -763,11 +954,20 @@ async fn run(cli: &Cli, out: &Out) -> Result<()> {
             }
             let t = std::time::Instant::now();
             let hook = serde_json::from_slice::<Value>(&input).unwrap_or_default();
-            let cwd = hook["cwd"].as_str().map(PathBuf::from).unwrap_or_else(|| std::env::current_dir().unwrap_or_default());
-            let Ok(v) = vault_path(cli).and_then(|p| Vault::open(&p)) else { return Ok(()) };
+            let cwd = hook["cwd"]
+                .as_str()
+                .map(PathBuf::from)
+                .unwrap_or_else(|| std::env::current_dir().unwrap_or_default());
+            let Ok(v) = vault_path(cli).and_then(|p| Vault::open(&p)) else {
+                return Ok(());
+            };
             let fail = |what: &str, e: anyhow::Error| {
                 eprintln!("hippo: could not {what}: {e:#}");
-                hippo::log::record(&v.root, "error", json!({"in": "context", "what": what, "error": format!("{e:#}")}));
+                hippo::log::record(
+                    &v.root,
+                    "error",
+                    json!({"in": "context", "what": what, "error": format!("{e:#}")}),
+                );
             };
             let from = hippo::import::default_claude_dir();
             if *claude && from.is_dir() {
@@ -788,15 +988,33 @@ async fn run(cli: &Cli, out: &Out) -> Result<()> {
             let scope = hippo::project::Scope::here(&v, &cwd);
             hippo::trigger::sweep(&v);
             if matches!(hook["source"].as_str(), Some("compact" | "clear")) {
-                hippo::trigger::Seen::load(&v, hook["session_id"].as_str().unwrap_or_default()).forget();
+                hippo::trigger::Seen::load(&v, hook["session_id"].as_str().unwrap_or_default())
+                    .forget();
             }
-            let idx = hippo::context::index(&v.list().unwrap_or_default(), &scope, hippo::context::BUDGET);
-            let names: Vec<&str> = idx.lines().filter_map(|l| l.strip_prefix("- ")).filter(|l| !l.starts_with('…')).filter_map(|l| l.split(' ').next()).collect();
-            let total: usize = idx.split_whitespace().nth(2).and_then(|n| n.parse().ok()).unwrap_or(0);
+            let idx = hippo::context::index(
+                &v.list().unwrap_or_default(),
+                &scope,
+                hippo::context::BUDGET,
+            );
+            let names: Vec<&str> = idx
+                .lines()
+                .filter_map(|l| l.strip_prefix("- "))
+                .filter(|l| !l.starts_with('…'))
+                .filter_map(|l| l.split(' ').next())
+                .collect();
+            let total: usize = idx
+                .split_whitespace()
+                .nth(2)
+                .and_then(|n| n.parse().ok())
+                .unwrap_or(0);
             if let Some(session) = hook["session_id"].as_str().filter(|s| !s.is_empty()) {
                 hippo::trigger::Seen::load(&v, session).indexed(&names);
             }
-            let pending = if idx.is_empty() { 0 } else { v.pending_count().unwrap_or(0) };
+            let pending = if idx.is_empty() {
+                0
+            } else {
+                v.pending_count().unwrap_or(0)
+            };
             let mut d = json!({
                 "count": names.len(), "cut": total.saturating_sub(names.len()), "shared": "descriptions",
                 "source": hook["source"], "session": hook["session_id"].as_str().map(|s| &s[..s.len().min(8)]),
@@ -809,8 +1027,14 @@ async fn run(cli: &Cli, out: &Out) -> Result<()> {
             hippo::log::record(&v.root, "context", d);
             print!("{idx}");
             if pending > 0 {
-                let review = if hook["harness"] == "pi" { "/skill:hippo review" } else { "/hippo review" };
-                println!("🦛 {pending} change(s) to the memory wait for the user's decision: suggest `{review}` when it fits.");
+                let review = if hook["harness"] == "pi" {
+                    "/skill:hippo review"
+                } else {
+                    "/hippo review"
+                };
+                println!(
+                    "🦛 {pending} change(s) to the memory wait for the user's decision: suggest `{review}` when it fits."
+                );
             }
             Ok(())
         }
@@ -825,11 +1049,19 @@ async fn run(cli: &Cli, out: &Out) -> Result<()> {
                 Some(text) => json!({"prompt": text, "tool_input": {"text": text}}),
                 None => serde_json::from_slice::<Value>(&input).unwrap_or_default(),
             };
-            if hook["tool_name"].as_str().is_some_and(|n| n.starts_with("mcp__hippo__")) {
+            if hook["tool_name"]
+                .as_str()
+                .is_some_and(|n| n.starts_with("mcp__hippo__"))
+            {
                 return Ok(());
             }
-            let cwd = hook["cwd"].as_str().map(PathBuf::from).unwrap_or_else(|| std::env::current_dir().unwrap_or_default());
-            let Ok(v) = vault_path(cli).and_then(|p| Vault::open(&p)) else { return Ok(()) };
+            let cwd = hook["cwd"]
+                .as_str()
+                .map(PathBuf::from)
+                .unwrap_or_else(|| std::env::current_dir().unwrap_or_default());
+            let Ok(v) = vault_path(cli).and_then(|p| Vault::open(&p)) else {
+                return Ok(());
+            };
             let memories = v.list().unwrap_or_default();
             let scope = hippo::project::Scope::here(&v, &cwd);
             let eligible = hippo::trigger::eligible(&memories, &scope);
@@ -863,17 +1095,38 @@ async fn run(cli: &Cli, out: &Out) -> Result<()> {
             }
             if !push.pointers.is_empty() {
                 let names: Vec<&str> = push.pointers.iter().map(|m| m.name.as_str()).collect();
-                hippo::log::record(&v.root, "point", json!({"names": names, "shared": "descriptions", "ms": t.elapsed().as_millis(), "project": project, "session": session}));
+                hippo::log::record(
+                    &v.root,
+                    "point",
+                    json!({"names": names, "shared": "descriptions", "ms": t.elapsed().as_millis(), "project": project, "session": session}),
+                );
             }
             if *claude {
-                let event = hook["hook_event_name"].as_str().unwrap_or(if hook["prompt"].is_string() { "UserPromptSubmit" } else { "PreToolUse" });
-                println!("{}", json!({"hookSpecificOutput": {"hookEventName": event, "additionalContext": push.render()}}));
+                let event =
+                    hook["hook_event_name"]
+                        .as_str()
+                        .unwrap_or(if hook["prompt"].is_string() {
+                            "UserPromptSubmit"
+                        } else {
+                            "PreToolUse"
+                        });
+                println!(
+                    "{}",
+                    json!({"hookSpecificOutput": {"hookEventName": event, "additionalContext": push.render()}})
+                );
             } else {
                 println!("{}", push.render());
             }
             Ok(())
         }
-        Cmd::Connect { harness: Harness::Claude { no_statusline, no_pixel, .. } } => {
+        Cmd::Connect {
+            harness:
+                Harness::Claude {
+                    no_statusline,
+                    no_pixel,
+                    ..
+                },
+        } => {
             let r = hippo::connect::connect_claude(!*no_statusline, !*no_pixel)?;
             out.done(json!(r), || {
                 format!(
@@ -883,7 +1136,9 @@ async fn run(cli: &Cli, out: &Out) -> Result<()> {
             });
             Ok(())
         }
-        Cmd::Disconnect { harness: Harness::Claude { .. } } => {
+        Cmd::Disconnect {
+            harness: Harness::Claude { .. },
+        } => {
             let r = hippo::connect::disconnect_claude()?;
             out.done(json!(r), || {
                 format!(
@@ -893,12 +1148,16 @@ async fn run(cli: &Cli, out: &Out) -> Result<()> {
             });
             Ok(())
         }
-        Cmd::Connect { harness: Harness::Pi { no_pixel } } => {
+        Cmd::Connect {
+            harness: Harness::Pi { no_pixel },
+        } => {
             let r = hippo::connect::pi::connect(!*no_pixel)?;
             out.done(json!(r), || portable_connected("pi", &r));
             Ok(())
         }
-        Cmd::Disconnect { harness: Harness::Pi { .. } } => {
+        Cmd::Disconnect {
+            harness: Harness::Pi { .. },
+        } => {
             let r = hippo::connect::pi::disconnect()?;
             out.done(json!(r), || portable_disconnected("pi", &r));
             Ok(())
@@ -934,7 +1193,10 @@ async fn run(cli: &Cli, out: &Out) -> Result<()> {
                 None => hippo::log::tail(&v.root, *n),
                 Some(a) => {
                     let all = hippo::log::tail(&v.root, usize::MAX);
-                    let mine: Vec<Value> = all.into_iter().filter(|e| e["via"].as_str().is_some_and(|v| v.contains(a.as_str()))).collect();
+                    let mine: Vec<Value> = all
+                        .into_iter()
+                        .filter(|e| e["via"].as_str().is_some_and(|v| v.contains(a.as_str())))
+                        .collect();
                     mine[mine.len().saturating_sub(*n)..].to_vec()
                 }
             };
@@ -942,14 +1204,24 @@ async fn run(cli: &Cli, out: &Out) -> Result<()> {
                 entries
                     .iter()
                     .map(|e| {
-                        let at = e["at"].as_str().unwrap_or("").get(..19).unwrap_or("").replace('T', " ");
+                        let at = e["at"]
+                            .as_str()
+                            .unwrap_or("")
+                            .get(..19)
+                            .unwrap_or("")
+                            .replace('T', " ");
                         let action = e["action"].as_str().unwrap_or("?");
                         let mut rest: Vec<String> = e
                             .as_object()
                             .map(|o| {
                                 o.iter()
                                     .filter(|(k, _)| !matches!(k.as_str(), "at" | "action"))
-                                    .map(|(k, v)| format!("{k}={}", v.as_str().map(str::to_string).unwrap_or(v.to_string())))
+                                    .map(|(k, v)| {
+                                        format!(
+                                            "{k}={}",
+                                            v.as_str().map(str::to_string).unwrap_or(v.to_string())
+                                        )
+                                    })
                                     .collect()
                             })
                             .unwrap_or_default();
@@ -962,7 +1234,11 @@ async fn run(cli: &Cli, out: &Out) -> Result<()> {
         }
         Cmd::Trigger { name, patterns } => {
             let v = open_vault(cli)?;
-            let mut m = v.read_memory(name).ok().filter(|m| out.sees(&v, m)).with_context(|| format!("no memory named `{name}`"))?;
+            let mut m = v
+                .read_memory(name)
+                .ok()
+                .filter(|m| out.sees(&v, m))
+                .with_context(|| format!("no memory named `{name}`"))?;
             let triggers = hippo::trigger::join(patterns)?;
             if triggers.is_empty() {
                 m.extra.remove(hippo::trigger::KEY);
@@ -1010,7 +1286,15 @@ async fn run(cli: &Cli, out: &Out) -> Result<()> {
             });
             Ok(())
         }
-        Cmd::Add { name, message, description, kind, tags, visibility, allow_secret } => {
+        Cmd::Add {
+            name,
+            message,
+            description,
+            kind,
+            tags,
+            visibility,
+            allow_secret,
+        } => {
             if !KINDS.contains(&kind.as_str()) {
                 bail!("--type must be one of {}", KINDS.join(", "));
             }
@@ -1019,12 +1303,26 @@ async fn run(cli: &Cli, out: &Out) -> Result<()> {
             if existing.as_ref().is_some_and(|m| !out.sees(&v, m)) {
                 bail!("the name `{name}` is taken outside this project; pick another");
             }
-            let body = read_body(out.agent, message.clone(), existing.as_ref().map(|e| e.body.as_str()))?;
+            let body = read_body(
+                out.agent,
+                message.clone(),
+                existing.as_ref().map(|e| e.body.as_str()),
+            )?;
             let m = Memory {
                 name: name.clone(),
-                description: description.clone().or(existing.as_ref().map(|e| e.description.clone())).unwrap_or_default(),
+                description: description
+                    .clone()
+                    .or(existing.as_ref().map(|e| e.description.clone()))
+                    .unwrap_or_default(),
                 kind: kind.clone(),
-                tags: if tags.is_empty() { existing.as_ref().map(|e| e.tags.clone()).unwrap_or_default() } else { tags.clone() },
+                tags: if tags.is_empty() {
+                    existing
+                        .as_ref()
+                        .map(|e| e.tags.clone())
+                        .unwrap_or_default()
+                } else {
+                    tags.clone()
+                },
                 extra: existing.map(|e| e.extra).unwrap_or_default(),
                 body,
             };
@@ -1042,12 +1340,18 @@ async fn run(cli: &Cli, out: &Out) -> Result<()> {
                             .next()
                             .context("this folder is not part of a project\n  → `hippo project link <key>`, or pass `--visibility project:<key>`")?,
                     };
-                    if !hippo::project::Registry::load(&v.root)?.projects.contains_key(&key) {
+                    if !hippo::project::Registry::load(&v.root)?
+                        .projects
+                        .contains_key(&key)
+                    {
                         bail!("no project `{key}`\n  → `hippo project link {key} <dir>` first");
                     }
-                    m.extra.insert("visibility".into(), format!("project:{key}"));
+                    m.extra
+                        .insert("visibility".into(), format!("project:{key}"));
                 }
-                Some(vis) => bail!("--visibility `{vis}`: use all, private, project or project:<key>"),
+                Some(vis) => {
+                    bail!("--visibility `{vis}`: use all, private, project or project:<key>")
+                }
             }
             let found = hippo::secrets::heuristic(&m.render());
             if !found.is_empty() {
@@ -1058,25 +1362,41 @@ async fn run(cli: &Cli, out: &Out) -> Result<()> {
                     );
                 }
                 let ok = *allow_secret
-                    || (message.is_some() && std::io::stdin().is_terminal() && {
-                        out.say(yellow(&format!("⚠️  this looks like a secret: {what}\n   Agents reading this memory will send it to AI providers.")));
-                        prompt("Save anyway?", "y/N")?.eq_ignore_ascii_case("y")
-                    });
+                    || (message.is_some()
+                        && std::io::stdin().is_terminal()
+                        && {
+                            out.say(yellow(&format!("⚠️  this looks like a secret: {what}\n   Agents reading this memory will send it to AI providers.")));
+                            prompt("Save anyway?", "y/N")?.eq_ignore_ascii_case("y")
+                        });
                 if !ok {
-                    bail!("not saved: looks like a secret ({what})\n  → Remove it, or pass --allow-secret if you really mean it");
+                    bail!(
+                        "not saved: looks like a secret ({what})\n  → Remove it, or pass --allow-secret if you really mean it"
+                    );
                 }
             }
             let commit = v.remember_by(&m, out.writer().as_deref())?;
             let path = v.memory_path(name);
-            out.done(json!({"path": path, "commit": commit, "changed": commit.is_some()}), || match &commit {
-                Some(c) => format!("{} saved {} {}", green("✓"), pretty_path(&path), dim(&c[..8])),
-                None => "unchanged".into(),
-            });
+            out.done(
+                json!({"path": path, "commit": commit, "changed": commit.is_some()}),
+                || match &commit {
+                    Some(c) => format!(
+                        "{} saved {} {}",
+                        green("✓"),
+                        pretty_path(&path),
+                        dim(&c[..8])
+                    ),
+                    None => "unchanged".into(),
+                },
+            );
             Ok(())
         }
         Cmd::Ls { kind } => {
             let v = open_vault(cli)?;
-            let list: Vec<Memory> = v.list()?.into_iter().filter(|m| kind.as_ref().is_none_or(|k| &m.kind == k) && out.sees(&v, m)).collect();
+            let list: Vec<Memory> = v
+                .list()?
+                .into_iter()
+                .filter(|m| kind.as_ref().is_none_or(|k| &m.kind == k) && out.sees(&v, m))
+                .collect();
             out.done(
                 json!({"memories": list.iter().map(|m| json!({"name": m.name, "type": m.kind, "description": m.description, "tags": m.tags, "unconfirmed": m.needs_review()})).collect::<Vec<_>>()}),
                 || list.iter().map(|m| format!("{:<32} {:<10} {}{}\n", bold(&m.name), dim(&m.kind), if m.needs_review() { yellow("✎ ") } else { String::new() }, m.description)).collect(),
@@ -1085,7 +1405,11 @@ async fn run(cli: &Cli, out: &Out) -> Result<()> {
         }
         Cmd::Show { name } => {
             let v = open_vault(cli)?;
-            let m = v.read_memory(name).ok().filter(|m| out.sees(&v, m)).with_context(|| format!("no memory named `{name}`"))?;
+            let m = v
+                .read_memory(name)
+                .ok()
+                .filter(|m| out.sees(&v, m))
+                .with_context(|| format!("no memory named `{name}`"))?;
             out.done(
                 json!({"name": m.name, "type": m.kind, "description": m.description, "tags": m.tags, "body": m.body,
                        "provenance": m.provenance(m.updated().is_none().then(|| v.last_changed(&m.name)).flatten())}),
@@ -1099,19 +1423,39 @@ async fn run(cli: &Cli, out: &Out) -> Result<()> {
             let cwd = std::env::current_dir()?;
             if let Some(ProjectCmd::Link { key, dir }) = cmd {
                 if !out.sees_all() {
-                    bail!("linking folders to projects changes what agents can read, so only you can do it\n  → Run it yourself in a terminal");
+                    bail!(
+                        "linking folders to projects changes what agents can read, so only you can do it\n  → Run it yourself in a terminal"
+                    );
                 }
-                let id = Ident::of(&dir.clone().map(|d| expand_tilde(&d.to_string_lossy())).unwrap_or(cwd));
+                let id = Ident::of(
+                    &dir.clone()
+                        .map(|d| expand_tilde(&d.to_string_lossy()))
+                        .unwrap_or(cwd),
+                );
                 let key = hippo::memory::slugify(key);
-                v.update_registry(&format!("projects: link {} to {key}", id.home().display()), |reg| reg.learn(&key, &id))?;
-                out.done(json!({"linked": key, "dir": id.home()}), || format!("{} {} → {key}", green("✓"), pretty_path(id.home())));
+                v.update_registry(
+                    &format!("projects: link {} to {key}", id.home().display()),
+                    |reg| reg.learn(&key, &id),
+                )?;
+                out.done(json!({"linked": key, "dir": id.home()}), || {
+                    format!("{} {} → {key}", green("✓"), pretty_path(id.home()))
+                });
                 return Ok(());
             }
             let here = Scope::here(&v, &cwd);
             let reg = Registry::load(&v.root)?;
             let memories = v.list()?;
-            let count = |k: &str| memories.iter().filter(|m| m.visibility() == hippo::memory::Visibility::Project(k.into())).count();
-            let rows: Vec<_> = reg.projects.iter().filter(|(k, _)| out.sees_all() || here.keys.contains(k)).collect();
+            let count = |k: &str| {
+                memories
+                    .iter()
+                    .filter(|m| m.visibility() == hippo::memory::Visibility::Project(k.into()))
+                    .count()
+            };
+            let rows: Vec<_> = reg
+                .projects
+                .iter()
+                .filter(|(k, _)| out.sees_all() || here.keys.contains(k))
+                .collect();
             out.done(
                 json!({"here": here.keys, "projects": rows.iter().map(|(k, p)| json!({"key": k, "memories": count(k), "paths": p.paths, "roots": p.roots})).collect::<Vec<_>>()}),
                 || {
@@ -1134,27 +1478,48 @@ async fn run(cli: &Cli, out: &Out) -> Result<()> {
         }
         Cmd::Review => {
             let v = open_vault(cli)?;
-            let pending: Vec<Pending> = v.pending_changes()?.into_iter().filter(|p| out.sees_change(&v, p)).collect();
+            let pending: Vec<Pending> = v
+                .pending_changes()?
+                .into_iter()
+                .filter(|p| out.sees_change(&v, p))
+                .collect();
             let human = out.sees_all() && std::io::stdin().is_terminal();
             let mut diff = String::new();
             for p in &pending {
-                let why = if p.meta.why.is_empty() { String::new() } else { format!(" · {}", p.meta.why) };
+                let why = if p.meta.why.is_empty() {
+                    String::new()
+                } else {
+                    format!(" · {}", p.meta.why)
+                };
                 let head = format!("# {} · by {}{why}\n", p.meta.title, p.meta.by);
-                diff += &if human && ui::color() { bold(&head) } else { head };
+                diff += &if human && ui::color() {
+                    bold(&head)
+                } else {
+                    head
+                };
                 diff += &v.diff_change(p, human && ui::color())?;
                 diff += "\n";
             }
             // Agents can see what is waiting; only the user decides.
             if !human {
                 let note = "only the user can approve: `/hippo review` in Claude Code, or `hippo review` in a terminal";
-                out.done(json!({"changes": pending.len(), "diff": diff, "note": note}), || diff.clone());
+                out.done(
+                    json!({"changes": pending.len(), "diff": diff, "note": note}),
+                    || diff.clone(),
+                );
                 return Ok(());
             }
             // Memories scoped to a project no folder matches: no agent can see them.
             // (Without a root commit or an existing folder, nothing on this machine can match.)
             let reg = hippo::project::Registry::load(&v.root)?;
-            let unlinked: Vec<String> =
-                reg.projects.iter().filter(|(_, p)| p.roots.is_empty() && !p.paths.iter().any(|q| std::path::Path::new(q).exists())).map(|(k, _)| k.clone()).collect();
+            let unlinked: Vec<String> = reg
+                .projects
+                .iter()
+                .filter(|(_, p)| {
+                    p.roots.is_empty() && !p.paths.iter().any(|q| std::path::Path::new(q).exists())
+                })
+                .map(|(k, _)| k.clone())
+                .collect();
             let stranded = v.list()?.iter().filter(|m| matches!(m.visibility(), hippo::memory::Visibility::Project(k) if unlinked.contains(&k))).count();
             if stranded > 0 {
                 out.say(yellow(&format!(
@@ -1167,12 +1532,18 @@ async fn run(cli: &Cli, out: &Out) -> Result<()> {
                 return Ok(());
             }
             let (n, s) = (pending.len(), if pending.len() == 1 { "" } else { "s" });
-            let paged = if std::io::stdout().is_terminal() { page_review(&v, &diff, n).ok() } else { None };
+            let paged = if std::io::stdout().is_terminal() {
+                page_review(&v, &diff, n).ok()
+            } else {
+                None
+            };
             let choice = match paged {
                 Some(c) => c,
                 None => {
                     print!("{diff}");
-                    prompt(&format!("Apply all {n} change{s}?"), "y/N")?.eq_ignore_ascii_case("y").then_some(true)
+                    prompt(&format!("Apply all {n} change{s}?"), "y/N")?
+                        .eq_ignore_ascii_case("y")
+                        .then_some(true)
                 }
             };
             let answer = match choice {
@@ -1180,7 +1551,11 @@ async fn run(cli: &Cli, out: &Out) -> Result<()> {
                 Some(false) => "undo",
                 None => "later",
             };
-            hippo::log::record(&v.root, "review", json!({"changes": n, "answer": answer, "pager": paged.is_some()}));
+            hippo::log::record(
+                &v.root,
+                "review",
+                json!({"changes": n, "answer": answer, "pager": paged.is_some()}),
+            );
             let (verb, failed): (&str, Vec<String>) = match choice {
                 None => {
                     out.say(dim("left for later"));
@@ -1188,7 +1563,18 @@ async fn run(cli: &Cli, out: &Out) -> Result<()> {
                 }
                 Some(yes) => (
                     if yes { "applied" } else { "undone" },
-                    pending.iter().filter_map(|p| if yes { v.approve_change(p) } else { v.reject_change(p) }.err().map(|e| format!("{}: {e:#}", p.meta.title))).collect(),
+                    pending
+                        .iter()
+                        .filter_map(|p| {
+                            if yes {
+                                v.approve_change(p)
+                            } else {
+                                v.reject_change(p)
+                            }
+                            .err()
+                            .map(|e| format!("{}: {e:#}", p.meta.title))
+                        })
+                        .collect(),
                 ),
             };
             out.say(format!("{} {verb} {}", green("✓"), n - failed.len()));
@@ -1205,9 +1591,16 @@ async fn run(cli: &Cli, out: &Out) -> Result<()> {
             let found = idx.search(&query.join(" "), *limit * 4)?;
             let elsewhere = match out.sees_all() {
                 true => None,
-                false => hippo::project::Scope::here(&v, &std::env::current_dir().unwrap_or_default()).elsewhere(found.iter().filter_map(|h| v.read_memory(&h.name).ok())),
+                false => {
+                    hippo::project::Scope::here(&v, &std::env::current_dir().unwrap_or_default())
+                        .elsewhere(found.iter().filter_map(|h| v.read_memory(&h.name).ok()))
+                }
             };
-            let hits: Vec<_> = found.into_iter().filter(|h| v.read_memory(&h.name).is_ok_and(|m| out.sees(&v, &m))).take(*limit).collect();
+            let hits: Vec<_> = found
+                .into_iter()
+                .filter(|h| v.read_memory(&h.name).is_ok_and(|m| out.sees(&v, &m)))
+                .take(*limit)
+                .collect();
             out.done(
                 // Privacy mode: no snippets for agents unless enabled.
                 json!({"elsewhere": elsewhere, "hits": hits.iter().map(|h| {
@@ -1230,11 +1623,19 @@ async fn run(cli: &Cli, out: &Out) -> Result<()> {
             }
             if let Some(a) = out.writer() {
                 v.request_forget(name, &a)?;
-                out.done(json!({"removed": false, "pending_review": name}), || format!("{name} will be removed once the user approves (`hippo review`)"));
+                out.done(json!({"removed": false, "pending_review": name}), || {
+                    format!("{name} will be removed once the user approves (`hippo review`)")
+                });
                 return Ok(());
             }
             v.forget(name)?;
-            out.done(json!({"removed": name}), || format!("{} removed {name} (still in history: `git -C {} log -- memories/`)", green("✓"), pretty_path(&v.root)));
+            out.done(json!({"removed": name}), || {
+                format!(
+                    "{} removed {name} (still in history: `git -C {} log -- memories/`)",
+                    green("✓"),
+                    pretty_path(&v.root)
+                )
+            });
             Ok(())
         }
         Cmd::Save { message } => {
@@ -1263,7 +1664,11 @@ async fn run(cli: &Cli, out: &Out) -> Result<()> {
             let v = open_vault(cli)?;
             let (key, remote, _) = remote_for(&v)?;
             let r = backup::sync(&v, &key, &remote).await?;
-            let b = if r.conflicts.is_empty() { Some(backup::backup(&v, &key, &remote).await?) } else { None };
+            let b = if r.conflicts.is_empty() {
+                Some(backup::backup(&v, &key, &remote).await?)
+            } else {
+                None
+            };
             out.done(
                 json!({
                     "fetched": r.fetched.iter().map(|(d, n)| json!({"device": d, "bundles": n})).collect::<Vec<_>>(),
@@ -1299,13 +1704,31 @@ async fn run(cli: &Cli, out: &Out) -> Result<()> {
             );
             Ok(())
         }
-        Cmd::Restore { from, to, vault_id, device } => {
+        Cmd::Restore {
+            from,
+            to,
+            vault_id,
+            device,
+        } => {
             let rc = RemoteConfig::parse(from)?;
             let key = Key::load(&config::key_path())
                 .context("restoring needs your vault key at ~/.hippo/key.txt (or set HIPPO_KEY)\n  → Copy it from your password manager / paper backup first")?;
-            let dest = to.clone().or(cli.vault.clone()).unwrap_or_else(config::default_vault_path);
+            let dest = to
+                .clone()
+                .or(cli.vault.clone())
+                .unwrap_or_else(config::default_vault_path);
             let remote = Remote::open(&rc)?;
-            let r = backup::restore(&remote, &rc, &key, &dest, RestoreOptions { vault_id: vault_id.clone(), device: device.clone() }).await?;
+            let r = backup::restore(
+                &remote,
+                &rc,
+                &key,
+                &dest,
+                RestoreOptions {
+                    vault_id: vault_id.clone(),
+                    device: device.clone(),
+                },
+            )
+            .await?;
             let mut gc = GlobalConfig::load()?;
             if gc.default_vault.is_none() {
                 gc.default_vault = Some(dest.clone());
@@ -1328,13 +1751,21 @@ async fn run(cli: &Cli, out: &Out) -> Result<()> {
             match cmd {
                 RemoteCmd::Show => {
                     let r = v.config.remote.as_ref().map(|r| r.display());
-                    out.done(json!({"remote": r}), || r.clone().unwrap_or_else(|| "not configured".into()));
+                    out.done(json!({"remote": r}), || {
+                        r.clone().unwrap_or_else(|| "not configured".into())
+                    });
                 }
                 RemoteCmd::Set { target } => {
                     let rc = setup_remote(out, target).await?;
                     v.config.remote = Some(rc.clone());
                     v.config.save(&v.root)?;
-                    out.done(json!({"remote": rc.display()}), || format!("{} backups go to {}  → run `hippo backup`", green("✓"), rc.display()));
+                    out.done(json!({"remote": rc.display()}), || {
+                        format!(
+                            "{} backups go to {}  → run `hippo backup`",
+                            green("✓"),
+                            rc.display()
+                        )
+                    });
                 }
             }
             Ok(())
@@ -1343,28 +1774,59 @@ async fn run(cli: &Cli, out: &Out) -> Result<()> {
             let kp = config::key_path();
             let key = Key::load(&kp)?;
             if *reveal {
-                hippo::safety::require_human("hippo key --reveal", "prints your secret key", "reveal")?;
+                hippo::safety::require_human(
+                    "hippo key --reveal",
+                    "prints your secret key",
+                    "reveal",
+                )?;
                 print!("{}", std::fs::read_to_string(&kp)?);
                 return Ok(());
             }
-            out.done(json!({"key_file": kp, "public_key": key.recipient()}), || {
-                format!("key file    {}\npublic key  {}\n\n{}", pretty_path(&kp), key.recipient(), yellow(ui::KEY_DISCLAIMER))
-            });
+            out.done(
+                json!({"key_file": kp, "public_key": key.recipient()}),
+                || {
+                    format!(
+                        "key file    {}\npublic key  {}\n\n{}",
+                        pretty_path(&kp),
+                        key.recipient(),
+                        yellow(ui::KEY_DISCLAIMER)
+                    )
+                },
+            );
             Ok(())
         }
-        Cmd::Import { source: ImportSource::ClaudeCode { from, dry_run } } => {
+        Cmd::Import {
+            source: ImportSource::ClaudeCode { from, dry_run },
+        } => {
             let v = open_vault(cli)?;
-            let from = from.clone().unwrap_or_else(hippo::import::default_claude_dir);
+            let from = from
+                .clone()
+                .unwrap_or_else(hippo::import::default_claude_dir);
             let r = import_claude(&v, &from, *dry_run, out.writer().as_deref()).await?;
             out.done(json!(r), || {
                 let mut s = String::new();
-                for p in r.memories.iter().filter(|p| p.status != hippo::import::Status::Unchanged) {
+                for p in r
+                    .memories
+                    .iter()
+                    .filter(|p| p.status != hippo::import::Status::Unchanged)
+                {
                     let st = match p.status {
                         hippo::import::Status::New => "new",
                         hippo::import::Status::Secret => "secret?",
                         _ => "updated",
                     };
-                    s += &format!("  {:<8} {:<44} {:<9} {}{}\n", st, p.name, p.kind, p.project, if p.renamed { "  (renamed: name collision)" } else { "" });
+                    s += &format!(
+                        "  {:<8} {:<44} {:<9} {}{}\n",
+                        st,
+                        p.name,
+                        p.kind,
+                        p.project,
+                        if p.renamed {
+                            "  (renamed: name collision)"
+                        } else {
+                            ""
+                        }
+                    );
                 }
                 let verb = if *dry_run { "would import" } else { "imported" };
                 s += &format!(
@@ -1373,8 +1835,17 @@ async fn run(cli: &Cli, out: &Out) -> Result<()> {
                     r.new,
                     r.updated,
                     r.unchanged,
-                    if r.secret > 0 { format!(", {} left out (they look like they hold a secret)", r.secret) } else { String::new() },
-                    r.backup_seq.map(|n| format!(" · backup #{n} verified")).unwrap_or_default()
+                    if r.secret > 0 {
+                        format!(
+                            ", {} left out (they look like they hold a secret)",
+                            r.secret
+                        )
+                    } else {
+                        String::new()
+                    },
+                    r.backup_seq
+                        .map(|n| format!(" · backup #{n} verified"))
+                        .unwrap_or_default()
                 );
                 s
             });
@@ -1382,7 +1853,9 @@ async fn run(cli: &Cli, out: &Out) -> Result<()> {
         }
         Cmd::Login { device } => {
             if out.agent {
-                bail!("signing in needs you at a browser\n  → Run `hippo login` yourself in a terminal");
+                bail!(
+                    "signing in needs you at a browser\n  → Run `hippo login` yourself in a terminal"
+                );
             }
             let user = login(out, *device || !hippo::auth::can_open_browser()).await?;
             out.done(json!({"user": user}), String::new);
@@ -1390,16 +1863,28 @@ async fn run(cli: &Cli, out: &Out) -> Result<()> {
         }
         Cmd::Logout => {
             let removed = hippo::auth::logout()?;
-            out.done(json!({"removed": removed}), || if removed { format!("{} signed out of hippo", green("✓")) } else { "not signed in via hippo".into() });
+            out.done(json!({"removed": removed}), || {
+                if removed {
+                    format!("{} signed out of hippo", green("✓"))
+                } else {
+                    "not signed in via hippo".into()
+                }
+            });
             Ok(())
         }
         Cmd::Update => {
             let exe = std::env::current_exe()?.canonicalize()?;
             let dir = exe.parent().context("cannot locate the hippo binary")?;
             let fetch = "curl -fsSL https://huggingface.co/buckets/mcpotato/hippo-releases/resolve/install.sh | sh";
-            let ok = std::process::Command::new("sh").args(["-c", fetch]).env("HIPPO_INSTALL_DIR", dir).status()?.success();
+            let ok = std::process::Command::new("sh")
+                .args(["-c", fetch])
+                .env("HIPPO_INSTALL_DIR", dir)
+                .status()?
+                .success();
             if !ok {
-                bail!("update failed\n  → Retry, or reinstall: cargo install --git https://github.com/McPatate/hippo");
+                bail!(
+                    "update failed\n  → Retry, or reinstall: cargo install --git https://github.com/McPatate/hippo"
+                );
             }
             Ok(())
         }
@@ -1412,11 +1897,17 @@ async fn run(cli: &Cli, out: &Out) -> Result<()> {
             let v = open_vault(cli)?;
             let (_, remote, rc) = remote_for(&v)?;
             if *prune {
-                hippo::safety::require_human("hippo compact --prune", "permanently deletes backup data", &v.config.vault_id)?;
+                hippo::safety::require_human(
+                    "hippo compact --prune",
+                    "permanently deletes backup data",
+                    &v.config.vault_id,
+                )?;
                 bail!("pruning is not implemented yet — nothing was deleted");
             }
             let chains = backup::list_bundles(&remote, &v.config.vault_id).await?;
-            let objects = remote.list(&backup::vault_prefix(&v.config.vault_id)).await?;
+            let objects = remote
+                .list(&backup::vault_prefix(&v.config.vault_id))
+                .await?;
             let total: u64 = objects.iter().map(|e| e.size).sum();
             out.done(
                 json!({"objects": objects.len(), "bytes": total, "devices": chains.iter().map(|(d, c)| json!({"device": d, "bundles": c.len(), "this": d == &v.config.device_id})).collect::<Vec<_>>()}),
@@ -1435,22 +1926,32 @@ async fn run(cli: &Cli, out: &Out) -> Result<()> {
 
 /// HEAD of a vault that backs up, for commands that don't back up themselves.
 fn backed_up_head(cli: &Cli) -> Option<Option<String>> {
-    if matches!(cli.cmd, Some(Cmd::Backup | Cmd::Sync | Cmd::Restore { .. } | Cmd::Mcp)) {
+    if matches!(
+        cli.cmd,
+        Some(Cmd::Backup | Cmd::Sync | Cmd::Restore { .. } | Cmd::Mcp)
+    ) {
         return None;
     }
-    let v = Vault::open(&vault_path(cli).ok()?).ok().filter(|v| v.config.remote.is_some())?;
+    let v = Vault::open(&vault_path(cli).ok()?)
+        .ok()
+        .filter(|v| v.config.remote.is_some())?;
     Some(v.git.head_fast().ok().flatten())
 }
 
 /// Commits made by the CLI (review, import at session start…) get backed up like the MCP
 /// server's, without making the command wait for the upload.
 fn backup_in_background(cli: &Cli) {
-    let Ok(exe) = std::env::current_exe() else { return };
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
     let mut c = std::process::Command::new(exe);
     if let Some(v) = &cli.vault {
         c.arg("--vault").arg(v);
     }
-    c.arg("backup").stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+    c.arg("backup")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut c, 0);
     let _ = c.spawn();
@@ -1460,7 +1961,10 @@ fn backup_in_background(cli: &Cli) {
 async fn main() {
     let cli = Cli::parse();
     let agent = cli.agent || (!cli.human && hippo::safety::detected_agent().is_some());
-    let out = Out { agent, scope: Default::default() };
+    let out = Out {
+        agent,
+        scope: Default::default(),
+    };
     let before = backed_up_head(&cli);
     let res = run(&cli, &out).await;
     if let Some(before) = before

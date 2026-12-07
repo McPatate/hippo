@@ -51,10 +51,25 @@ pub struct Snapshot {
 fn describe(e: &Value) -> Option<(Kind, String)> {
     Some(match e["action"].as_str()? {
         "commit" => {
-            let first = e["message"].as_str().unwrap_or("").lines().next().unwrap_or("").to_string();
+            let first = e["message"]
+                .as_str()
+                .unwrap_or("")
+                .lines()
+                .next()
+                .unwrap_or("")
+                .to_string();
             if let Some(p) = first.strip_prefix("remember: ") {
-                (Kind::Write, format!("remembered {}", p.trim_start_matches("memories/").trim_end_matches(".md")))
-            } else if let Some(n) = first.strip_prefix("forget: ").or(first.strip_prefix("forget (pending review): ")) {
+                (
+                    Kind::Write,
+                    format!(
+                        "remembered {}",
+                        p.trim_start_matches("memories/").trim_end_matches(".md")
+                    ),
+                )
+            } else if let Some(n) = first
+                .strip_prefix("forget: ")
+                .or(first.strip_prefix("forget (pending review): "))
+            {
                 (Kind::Forget, format!("forgot {n}"))
             } else if let Some(n) = first.strip_prefix("approve: ") {
                 (Kind::Write, format!("approved {n}"))
@@ -66,8 +81,14 @@ fn describe(e: &Value) -> Option<(Kind, String)> {
                 (Kind::Write, "saved changes".into())
             }
         }
-        "recall" => (Kind::Read, format!("recalled {}", e["name"].as_str().unwrap_or("?"))),
-        "search" => (Kind::Read, format!("searched “{}”", e["query"].as_str().unwrap_or(""))),
+        "recall" => (
+            Kind::Read,
+            format!("recalled {}", e["name"].as_str().unwrap_or("?")),
+        ),
+        "search" => (
+            Kind::Read,
+            format!("searched “{}”", e["query"].as_str().unwrap_or("")),
+        ),
         "restore" => (Kind::Other, "restored the vault".into()),
         "merge" => (Kind::Other, "merged another device".into()),
         "merge-conflict" => (Kind::Other, "hit a merge conflict".into()),
@@ -80,7 +101,10 @@ fn read_ref(git_dir: &Path, name: &str) -> Option<String> {
         return Some(s.trim().to_string());
     }
     let packed = std::fs::read_to_string(git_dir.join("packed-refs")).ok()?;
-    packed.lines().find(|l| l.ends_with(name)).map(|l| l[..40].to_string())
+    packed
+        .lines()
+        .find(|l| l.ends_with(name))
+        .map(|l| l[..40].to_string())
 }
 
 pub fn snapshot(vault: &Path) -> Option<Snapshot> {
@@ -88,12 +112,16 @@ pub fn snapshot(vault: &Path) -> Option<Snapshot> {
     let state = State::load(vault).unwrap_or_default();
     let buddy = GlobalConfig::load().map(|g| g.buddy).unwrap_or_default();
     let last = crate::log::tail(vault, 40).iter().rev().find_map(|e| {
-        let at = DateTime::parse_from_rfc3339(e["at"].as_str()?).ok()?.with_timezone(&Utc);
+        let at = DateTime::parse_from_rfc3339(e["at"].as_str()?)
+            .ok()?
+            .with_timezone(&Utc);
         let (k, what) = describe(e)?;
         Some((k, what, at))
     });
     let git_dir = vault.join(".git");
-    let head = std::fs::read_to_string(git_dir.join("HEAD")).ok().and_then(|h| read_ref(&git_dir, h.trim().strip_prefix("ref: ")?));
+    let head = std::fs::read_to_string(git_dir.join("HEAD"))
+        .ok()
+        .and_then(|h| read_ref(&git_dir, h.trim().strip_prefix("ref: ")?));
     let backup = if git_dir.join("MERGE_HEAD").exists() {
         Backup::Conflict
     } else if cfg.remote.is_none() {
@@ -106,12 +134,23 @@ pub fn snapshot(vault: &Path) -> Option<Snapshot> {
         Backup::Pending
     };
     let files: Vec<_> = std::fs::read_dir(vault.join("memories"))
-        .map(|d| d.filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "md")).collect())
+        .map(|d| {
+            d.filter_map(|e| e.ok())
+                .map(|e| e.path())
+                .filter(|p| p.extension().is_some_and(|x| x == "md"))
+                .collect()
+        })
         .unwrap_or_default();
     let review = files
         .iter()
         // Cheap: a `status:` line in the frontmatter, no full parse (this runs on every prompt).
-        .filter(|p| std::fs::read_to_string(p).is_ok_and(|t| t.split("\n---").next().is_some_and(|f| f.contains("\nstatus:"))))
+        .filter(|p| {
+            std::fs::read_to_string(p).is_ok_and(|t| {
+                t.split("\n---")
+                    .next()
+                    .is_some_and(|f| f.contains("\nstatus:"))
+            })
+        })
         .count();
     Some(Snapshot {
         name: buddy.name,
@@ -126,7 +165,11 @@ pub fn snapshot(vault: &Path) -> Option<Snapshot> {
 }
 
 fn paint(color: bool, code: &str, t: &str) -> String {
-    if color { format!("\x1b[{code}m{t}\x1b[0m") } else { t.to_string() }
+    if color {
+        format!("\x1b[{code}m{t}\x1b[0m")
+    } else {
+        t.to_string()
+    }
 }
 
 fn backup_text(b: &Backup, color: bool) -> String {
@@ -134,7 +177,11 @@ fn backup_text(b: &Backup, color: bool) -> String {
         Backup::Safe(n) => paint(color, "32", &format!("✓ backed up #{n}")),
         Backup::Pending => paint(color, "33", "↻ backing up"),
         Backup::Failed => paint(color, "31", "✗ backup failed — `hippo status`"),
-        Backup::Conflict => paint(color, "31", "⚠ merge conflict — ask your agent to resolve it"),
+        Backup::Conflict => paint(
+            color,
+            "31",
+            "⚠ merge conflict — ask your agent to resolve it",
+        ),
         Backup::LocalOnly => paint(color, "33", "⚠ local only — `hippo remote set`"),
     }
 }
@@ -145,11 +192,23 @@ pub fn line(s: &Snapshot, color: bool, now: DateTime<Utc>) -> String {
     if let Some((_, what, at)) = &s.last {
         let busy = (now - *at).num_seconds() < ACTIVE_SECS;
         let who = s.name.as_ref().map(|n| format!("{n} ")).unwrap_or_default();
-        parts.push(format!("{} {}", paint(color, if busy { "1;35" } else { "35" }, &format!("{who}{what}")), paint(color, "2", &crate::util::ago(*at))));
+        parts.push(format!(
+            "{} {}",
+            paint(
+                color,
+                if busy { "1;35" } else { "35" },
+                &format!("{who}{what}")
+            ),
+            paint(color, "2", &crate::util::ago(*at))
+        ));
     }
     parts.push(backup_text(&s.backup, color));
     if s.review > 0 {
-        parts.push(paint(color, "33", &format!("✎ {} to review — `hippo review`", s.review)));
+        parts.push(paint(
+            color,
+            "33",
+            &format!("✎ {} to review — `hippo review`", s.review),
+        ));
     }
     parts.push(paint(color, "2", &format!("{} memories", s.count)));
     format!("🦛 {}", parts.join(&paint(color, "2", " · ")))
@@ -159,7 +218,14 @@ pub fn line(s: &Snapshot, color: bool, now: DateTime<Utc>) -> String {
 // 10×6 pixels → 3 text rows of half blocks.
 // B body · E eye · N nostril · M mouth · T tusk · P blush · D sweat drop · W water · . empty
 
-const BASE: [&str; 6] = [".BB....BB.", "BBBBBBBBBB", "BBEBBBBEBB", "BBBBBBBBBB", "BNBBBBBBNB", ".BBBBBBBB."];
+const BASE: [&str; 6] = [
+    ".BB....BB.",
+    "BBBBBBBBBB",
+    "BBEBBBBEBB",
+    "BBBBBBBBBB",
+    "BNBBBBBBNB",
+    ".BBBBBBBB.",
+];
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Mood {
@@ -174,7 +240,17 @@ pub enum Mood {
     Sleepy,
 }
 
-pub const MOODS: [Mood; 9] = [Mood::Idle, Mood::Blink, Mood::Ears, Mood::Chomp, Mood::SniffLeft, Mood::SniffRight, Mood::Happy, Mood::Worried, Mood::Sleepy];
+pub const MOODS: [Mood; 9] = [
+    Mood::Idle,
+    Mood::Blink,
+    Mood::Ears,
+    Mood::Chomp,
+    Mood::SniffLeft,
+    Mood::SniffRight,
+    Mood::Happy,
+    Mood::Worried,
+    Mood::Sleepy,
+];
 
 pub fn pixels(mood: Mood, water: bool) -> [String; 6] {
     let mut f: [String; 6] = BASE.map(str::to_string);
@@ -253,7 +329,12 @@ pub fn sprite(px: &[String; 6], body: (u8, u8, u8), color: bool) -> [String; 3] 
                 continue;
             }
             match (rgb(top[x], body), rgb(bot[x], body)) {
-                (Some(t), Some(b)) => s += &format!("\x1b[38;2;{};{};{}m\x1b[48;2;{};{};{}m▀\x1b[0m", t.0, t.1, t.2, b.0, b.1, b.2),
+                (Some(t), Some(b)) => {
+                    s += &format!(
+                        "\x1b[38;2;{};{};{}m\x1b[48;2;{};{};{}m▀\x1b[0m",
+                        t.0, t.1, t.2, b.0, b.1, b.2
+                    )
+                }
                 (Some(t), None) => s += &format!("\x1b[38;2;{};{};{}m▀\x1b[0m", t.0, t.1, t.2),
                 (None, Some(b)) => s += &format!("\x1b[38;2;{};{};{}m▄\x1b[0m", b.0, b.1, b.2),
                 (None, None) => s.push(' '),
@@ -261,7 +342,11 @@ pub fn sprite(px: &[String; 6], body: (u8, u8, u8), color: bool) -> [String; 3] 
         }
         s
     };
-    [row(&px[0], &px[1]), row(&px[2], &px[3]), row(&px[4], &px[5])]
+    [
+        row(&px[0], &px[1]),
+        row(&px[2], &px[3]),
+        row(&px[4], &px[5]),
+    ]
 }
 
 /// What the buddy is doing right now.
@@ -299,10 +384,16 @@ pub fn mood(s: &Snapshot, now: DateTime<Utc>) -> Mood {
     if matches!(s.backup, Backup::Failed | Backup::Conflict) {
         return Mood::Worried;
     }
-    if s.verified_at.is_some_and(|t| (now - t).num_seconds() < HAPPY_SECS) {
+    if s.verified_at
+        .is_some_and(|t| (now - t).num_seconds() < HAPPY_SECS)
+    {
         return Mood::Happy;
     }
-    let idle_for = s.last.as_ref().map(|(_, _, at)| (now - *at).num_seconds()).unwrap_or(i64::MAX);
+    let idle_for = s
+        .last
+        .as_ref()
+        .map(|(_, _, at)| (now - *at).num_seconds())
+        .unwrap_or(i64::MAX);
     if idle_for > NAP_SECS {
         return Mood::Sleepy;
     }
@@ -316,31 +407,78 @@ pub fn mood(s: &Snapshot, now: DateTime<Utc>) -> Mood {
 /// `--pixel`: the buddy on the left, three info lines on the right.
 pub fn buddy(s: &Snapshot, color: bool, now: DateTime<Utc>) -> String {
     let m = mood(s, now);
-    let busy = s.last.as_ref().is_some_and(|(_, _, at)| (now - *at).num_seconds() < ACTIVE_SECS);
-    let rows = sprite(&pixels(m, matches!(s.backup, Backup::Safe(_))), palette(&s.color, busy), color);
+    let busy = s
+        .last
+        .as_ref()
+        .is_some_and(|(_, _, at)| (now - *at).num_seconds() < ACTIVE_SECS);
+    let rows = sprite(
+        &pixels(m, matches!(s.backup, Backup::Safe(_))),
+        palette(&s.color, busy),
+        color,
+    );
     let name = s.name.clone().unwrap_or_else(|| "hippo".into());
     let first = match (&s.last, m) {
-        (_, Mood::Sleepy) => format!("{} {}", paint(color, "35", &name), paint(color, "2", "is napping · z z")),
+        (_, Mood::Sleepy) => format!(
+            "{} {}",
+            paint(color, "35", &name),
+            paint(color, "2", "is napping · z z")
+        ),
         (Some((_, what, at)), _) => {
-            format!("{} {}", paint(color, if busy { "1;35" } else { "35" }, &format!("{name} {what}")), paint(color, "2", &format!("· {}", crate::util::ago(*at))))
+            format!(
+                "{} {}",
+                paint(
+                    color,
+                    if busy { "1;35" } else { "35" },
+                    &format!("{name} {what}")
+                ),
+                paint(color, "2", &format!("· {}", crate::util::ago(*at)))
+            )
         }
         (None, _) => paint(color, "35", &format!("{name} is ready")),
     };
-    let third = paint(color, "2", &format!("{} memories{}", s.count, s.remote.as_ref().map(|r| format!(" · {r}")).unwrap_or_default()));
+    let third = paint(
+        color,
+        "2",
+        &format!(
+            "{} memories{}",
+            s.count,
+            s.remote
+                .as_ref()
+                .map(|r| format!(" · {r}"))
+                .unwrap_or_default()
+        ),
+    );
     let info = [first, backup_text(&s.backup, color), third];
-    rows.iter().zip(info).map(|(r, i)| format!("{r}  {i}")).collect::<Vec<_>>().join("\n")
+    rows.iter()
+        .zip(info)
+        .map(|(r, i)| format!("{r}  {i}"))
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// A sticker sheet of every mood, for `hippo buddy`.
 pub fn sheet(color_name: &str, color: bool) -> String {
-    let sprites: Vec<[String; 3]> = MOODS.iter().map(|m| sprite(&pixels(*m, false), palette(color_name, false), color)).collect();
-    let labels = ["idle", "blink", "ears", "chomp", "sniff", "sniff", "happy", "worried", "sleepy"];
+    let sprites: Vec<[String; 3]> = MOODS
+        .iter()
+        .map(|m| sprite(&pixels(*m, false), palette(color_name, false), color))
+        .collect();
+    let labels = [
+        "idle", "blink", "ears", "chomp", "sniff", "sniff", "happy", "worried", "sleepy",
+    ];
     let mut out = String::new();
     for r in 0..3 {
-        out += &sprites.iter().map(|s| s[r].clone()).collect::<Vec<_>>().join("  ");
+        out += &sprites
+            .iter()
+            .map(|s| s[r].clone())
+            .collect::<Vec<_>>()
+            .join("  ");
         out.push('\n');
     }
-    out += &labels.iter().map(|l| format!("{l:<10}")).collect::<Vec<_>>().join("  ");
+    out += &labels
+        .iter()
+        .map(|l| format!("{l:<10}"))
+        .collect::<Vec<_>>()
+        .join("  ");
     out
 }
 
@@ -352,11 +490,21 @@ mod tests {
     fn frames_are_well_formed_and_distinct() {
         for m in MOODS {
             for water in [false, true] {
-                assert!(pixels(m, water).iter().all(|r| r.chars().count() == 10), "{m:?}");
+                assert!(
+                    pixels(m, water).iter().all(|r| r.chars().count() == 10),
+                    "{m:?}"
+                );
             }
         }
         let mono = |m| sprite(&pixels(m, false), (0, 0, 0), false);
-        for m in [Mood::Blink, Mood::Ears, Mood::Chomp, Mood::SniffLeft, Mood::Happy, Mood::Worried] {
+        for m in [
+            Mood::Blink,
+            Mood::Ears,
+            Mood::Chomp,
+            Mood::SniffLeft,
+            Mood::Happy,
+            Mood::Worried,
+        ] {
             assert_ne!(mono(Mood::Idle), mono(m), "{m:?} looks like idle");
         }
     }
@@ -388,7 +536,12 @@ mod tests {
     fn describes_actions() {
         let e = serde_json::json!({"action": "commit", "message": "remember: memories/prefers-rust.md\n\nAgent: claude-code"});
         assert_eq!(describe(&e).unwrap().1, "remembered prefers-rust");
-        assert_eq!(describe(&serde_json::json!({"action": "search", "query": "rust"})).unwrap().0, Kind::Read);
+        assert_eq!(
+            describe(&serde_json::json!({"action": "search", "query": "rust"}))
+                .unwrap()
+                .0,
+            Kind::Read
+        );
         assert!(describe(&serde_json::json!({"action": "backup"})).is_none());
     }
 }

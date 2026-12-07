@@ -22,13 +22,26 @@ fn env() -> Env {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path().to_path_buf();
     let key = Key::generate(&root.join("key.txt")).unwrap();
-    let rc = RemoteConfig::Dir { path: root.join("bucket") };
+    let rc = RemoteConfig::Dir {
+        path: root.join("bucket"),
+    };
     let remote = Remote::open(&rc).unwrap();
-    Env { _tmp: tmp, root, key, rc, remote }
+    Env {
+        _tmp: tmp,
+        root,
+        key,
+        rc,
+        remote,
+    }
 }
 
 fn mem(name: &str, body: &str) -> Memory {
-    Memory { name: name.into(), kind: "note".into(), body: body.into(), ..Default::default() }
+    Memory {
+        name: name.into(),
+        kind: "note".into(),
+        body: body.into(),
+        ..Default::default()
+    }
 }
 
 impl Env {
@@ -39,7 +52,17 @@ impl Env {
         v
     }
     async fn restore_to(&self, name: &str) -> anyhow::Result<Vault> {
-        let r = backup::restore(&self.remote, &self.rc, &self.key, &self.root.join(name), RestoreOptions { vault_id: None, device: None }).await?;
+        let r = backup::restore(
+            &self.remote,
+            &self.rc,
+            &self.key,
+            &self.root.join(name),
+            RestoreOptions {
+                vault_id: None,
+                device: None,
+            },
+        )
+        .await?;
         Ok(r.vault)
     }
     fn bundles(&self) -> Vec<PathBuf> {
@@ -76,12 +99,18 @@ async fn roundtrip_backup_restore() {
     assert_eq!(r.seq, Some(1));
 
     let s = backup::status(&v).unwrap();
-    assert_eq!((s.dirty_files, s.unverified_commits, s.state.verified_seq), (0, 0, 1));
+    assert_eq!(
+        (s.dirty_files, s.unverified_commits, s.state.verified_seq),
+        (0, 0, 1)
+    );
 
     let b = e.restore_to("b").await.unwrap();
     assert_eq!(body(&b, "likes-rust"), "Prefers Rust.\n");
     assert_eq!(body(&b, "hippo"), "Loves hippos 🦛\n");
-    assert_ne!(b.config.device_id, v.config.device_id, "restored copy must be a new device");
+    assert_ne!(
+        b.config.device_id, v.config.device_id,
+        "restored copy must be a new device"
+    );
     assert_eq!(b.config.vault_id, v.config.vault_id);
 }
 
@@ -92,14 +121,23 @@ async fn incremental_and_idempotent() {
     v.remember(&mem("one", "1")).unwrap();
     let first = backup::backup(&v, &e.key, &e.remote).await.unwrap();
     // Nothing new → no upload.
-    assert_eq!(backup::backup(&v, &e.key, &e.remote).await.unwrap().seq, None);
+    assert_eq!(
+        backup::backup(&v, &e.key, &e.remote).await.unwrap().seq,
+        None
+    );
     v.remember(&mem("two", "2")).unwrap();
     let second = backup::backup(&v, &e.key, &e.remote).await.unwrap();
     assert_eq!(second.seq, Some(2));
-    assert!(second.bytes < first.bytes, "incremental bundle should be smaller than the full one");
+    assert!(
+        second.bytes < first.bytes,
+        "incremental bundle should be smaller than the full one"
+    );
     // Uncommitted edits are saved by backup.
     std::fs::write(v.memory_path("three"), "---\nname: three\n---\n3\n").unwrap();
-    assert_eq!(backup::backup(&v, &e.key, &e.remote).await.unwrap().seq, Some(3));
+    assert_eq!(
+        backup::backup(&v, &e.key, &e.remote).await.unwrap().seq,
+        Some(3)
+    );
     assert_eq!(e.bundles().len(), 3);
     let b = e.restore_to("b").await.unwrap();
     assert_eq!(b.list().unwrap().len(), 3);
@@ -115,14 +153,21 @@ async fn crash_after_upload_before_ack_resumes() {
     let st = State::load(&v.root).unwrap();
     assert!(st.pending.is_some());
     assert_eq!((st.uploaded_seq, st.verified_seq), (0, 0));
-    assert!(v.git.rev_parse(VERIFIED_REF).unwrap().is_none(), "must not claim verified");
+    assert!(
+        v.git.rev_parse(VERIFIED_REF).unwrap().is_none(),
+        "must not claim verified"
+    );
     assert!(st.last_error.is_some());
 
     let r = backup::backup(&v, &e.key, &e.remote).await.unwrap();
     assert!(r.resumed);
     let st = State::load(&v.root).unwrap();
     assert_eq!((st.verified_seq, st.pending.is_none()), (1, true));
-    assert_eq!(e.bundles().len(), 1, "retry must not create a duplicate object");
+    assert_eq!(
+        e.bundles().len(),
+        1,
+        "retry must not create a duplicate object"
+    );
     assert!(e.restore_to("b").await.is_ok());
 }
 
@@ -150,9 +195,16 @@ async fn corrupted_read_back_is_not_verified() {
     v.remember(&mem("x", "x")).unwrap();
     e.remote.faults.lock().unwrap().corrupt_next_get = true;
     let err = backup::backup(&v, &e.key, &e.remote).await.unwrap_err();
-    assert!(format!("{err:#}").contains("verification failed"), "{err:#}");
+    assert!(
+        format!("{err:#}").contains("verification failed"),
+        "{err:#}"
+    );
     let st = State::load(&v.root).unwrap();
-    assert_eq!((st.uploaded_seq, st.verified_seq), (1, 0), "uploaded but NOT verified");
+    assert_eq!(
+        (st.uploaded_seq, st.verified_seq),
+        (1, 0),
+        "uploaded but NOT verified"
+    );
     // Next run re-verifies the same object and promotes it.
     assert!(backup::backup(&v, &e.key, &e.remote).await.unwrap().resumed);
     assert_eq!(State::load(&v.root).unwrap().verified_seq, 1);
@@ -171,7 +223,10 @@ async fn restore_detects_tampering_and_writes_nothing() {
     std::fs::write(f, bytes).unwrap();
     let err = e.restore_to("b").await.err().unwrap();
     assert!(format!("{err:#}").contains("corrupted"), "{err:#}");
-    assert!(!e.root.join("b").exists(), "failed restore must not create the destination");
+    assert!(
+        !e.root.join("b").exists(),
+        "failed restore must not create the destination"
+    );
 }
 
 #[tokio::test]
@@ -195,10 +250,23 @@ async fn restore_refuses_non_empty_destination_and_wrong_key() {
     std::fs::create_dir_all(e.root.join("busy")).unwrap();
     std::fs::write(e.root.join("busy/precious.txt"), "do not touch").unwrap();
     assert!(e.restore_to("busy").await.is_err());
-    assert_eq!(std::fs::read_to_string(e.root.join("busy/precious.txt")).unwrap(), "do not touch");
+    assert_eq!(
+        std::fs::read_to_string(e.root.join("busy/precious.txt")).unwrap(),
+        "do not touch"
+    );
 
     let other = Key::generate(&e.root.join("other.txt")).unwrap();
-    let r = backup::restore(&e.remote, &e.rc, &other, &e.root.join("c"), RestoreOptions { vault_id: None, device: None }).await;
+    let r = backup::restore(
+        &e.remote,
+        &e.rc,
+        &other,
+        &e.root.join("c"),
+        RestoreOptions {
+            vault_id: None,
+            device: None,
+        },
+    )
+    .await;
     assert!(r.is_err());
 }
 
@@ -207,7 +275,12 @@ async fn copied_vault_with_same_device_id_is_detected() {
     let e = env();
     let v = e.vault("a");
     backup::backup(&v, &e.key, &e.remote).await.unwrap();
-    let status = std::process::Command::new("cp").arg("-R").arg(e.root.join("a")).arg(e.root.join("a-copy")).status().unwrap();
+    let status = std::process::Command::new("cp")
+        .arg("-R")
+        .arg(e.root.join("a"))
+        .arg(e.root.join("a-copy"))
+        .status()
+        .unwrap();
     assert!(status.success());
     let copy = Vault::open(&e.root.join("a-copy")).unwrap();
     copy.remember(&mem("from-copy", "c")).unwrap();
@@ -221,7 +294,8 @@ async fn copied_vault_with_same_device_id_is_detected() {
 async fn two_devices_merge_cleanly() {
     let e = env();
     let a = e.vault("a");
-    a.remember(&mem("shared", "line 1\nline 2\nline 3")).unwrap();
+    a.remember(&mem("shared", "line 1\nline 2\nline 3"))
+        .unwrap();
     backup::backup(&a, &e.key, &e.remote).await.unwrap();
     let b = e.restore_to("b").await.unwrap();
 
@@ -248,7 +322,8 @@ async fn conflicting_edits_are_preserved_and_traced() {
     backup::backup(&a, &e.key, &e.remote).await.unwrap();
     let b = e.restore_to("b").await.unwrap();
 
-    b.remember(&mem("tone", "Be concise and friendly.")).unwrap();
+    b.remember(&mem("tone", "Be concise and friendly."))
+        .unwrap();
     backup::backup(&b, &e.key, &e.remote).await.unwrap();
     a.remember(&mem("tone", "Be concise, no emojis.")).unwrap();
 
@@ -257,14 +332,21 @@ async fn conflicting_edits_are_preserved_and_traced() {
     let trace = std::fs::read_to_string(r.trace.unwrap()).unwrap();
     assert!(trace.contains("friendly") && trace.contains("no emojis"));
     let text = std::fs::read_to_string(a.memory_path("tone")).unwrap();
-    assert!(text.contains("friendly") && text.contains("no emojis"), "both sides kept");
+    assert!(
+        text.contains("friendly") && text.contains("no emojis"),
+        "both sides kept"
+    );
 
     // Saving with markers is refused; backups still work (they bundle committed history only).
     assert!(a.save("oops").is_err());
     assert!(backup::backup(&a, &e.key, &e.remote).await.is_ok());
 
     // Resolve, save, back up, and the other device picks it up.
-    std::fs::write(a.memory_path("tone"), "---\nname: tone\ntype: note\n---\nBe concise and friendly, no emojis.\n").unwrap();
+    std::fs::write(
+        a.memory_path("tone"),
+        "---\nname: tone\ntype: note\n---\nBe concise and friendly, no emojis.\n",
+    )
+    .unwrap();
     assert!(a.save("resolve").unwrap().is_some());
     assert!(a.unresolved_conflicts().unwrap().is_empty());
     backup::backup(&a, &e.key, &e.remote).await.unwrap();
@@ -283,7 +365,11 @@ async fn user_git_config_is_ignored() {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(hooks.join("pre-commit"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::set_permissions(
+            hooks.join("pre-commit"),
+            std::fs::Permissions::from_mode(0o755),
+        )
+        .unwrap();
     }
     let cfg = e.root.join("gitconfig");
     std::fs::write(&cfg, format!("[commit]\n\tgpgsign = true\n[user]\n\tsigningkey = DEADBEEF\n[core]\n\thooksPath = {}\n", hooks.display())).unwrap();
@@ -305,9 +391,21 @@ async fn import_claude_code_memories() {
             "feedback_tone.md",
             "---\nname: Tone of voice\ndescription: be concise\nmetadata:\n  type: feedback\n  originSessionId: abc\n---\nBe concise. See [[user_profile]].\n",
         ),
-        ("-Users-x-work-alpha", "user_profile.md", "---\nname: user_profile\ndescription: who\ntype: user\n---\nRust dev.\n"),
-        ("-Users-x-work-alpha", "MEMORY.md", "- [Tone](feedback_tone.md)\n"),
-        ("-Users-x-work-beta", "user_profile.md", "---\nname: user_profile\ndescription: other\ntype: user\n---\nDifferent content.\n"),
+        (
+            "-Users-x-work-alpha",
+            "user_profile.md",
+            "---\nname: user_profile\ndescription: who\ntype: user\n---\nRust dev.\n",
+        ),
+        (
+            "-Users-x-work-alpha",
+            "MEMORY.md",
+            "- [Tone](feedback_tone.md)\n",
+        ),
+        (
+            "-Users-x-work-beta",
+            "user_profile.md",
+            "---\nname: user_profile\ndescription: other\ntype: user\n---\nDifferent content.\n",
+        ),
     ] {
         let d = src.join(proj).join("memory");
         std::fs::create_dir_all(&d).unwrap();
@@ -317,18 +415,46 @@ async fn import_claude_code_memories() {
     assert_eq!(plans.len(), 3, "MEMORY.md index is skipped");
     assert!(commit.is_some());
     let tone = v.read_memory("feedback-tone").unwrap();
-    assert_eq!((tone.kind.as_str(), tone.description.as_str()), ("feedback", "be concise"));
+    assert_eq!(
+        (tone.kind.as_str(), tone.description.as_str()),
+        ("feedback", "be concise")
+    );
     assert!(tone.tags.contains(&"claude-code".to_string()));
     assert!(!tone.extra.contains_key("originSessionId"));
     let names: Vec<String> = v.list().unwrap().into_iter().map(|m| m.name).collect();
-    assert_eq!(names.iter().filter(|n| n.ends_with("user-profile")).count(), 2, "collision kept both: {names:?}");
-    let link = tone.body.split("[[").nth(1).unwrap().split("]]").next().unwrap().to_string();
-    assert!(names.contains(&link), "link rewritten to an existing memory: {link}");
-    assert!(src.join("-Users-x-work-alpha/memory/feedback_tone.md").exists(), "source untouched");
+    assert_eq!(
+        names.iter().filter(|n| n.ends_with("user-profile")).count(),
+        2,
+        "collision kept both: {names:?}"
+    );
+    let link = tone
+        .body
+        .split("[[")
+        .nth(1)
+        .unwrap()
+        .split("]]")
+        .next()
+        .unwrap()
+        .to_string();
+    assert!(
+        names.contains(&link),
+        "link rewritten to an existing memory: {link}"
+    );
+    assert!(
+        src.join("-Users-x-work-alpha/memory/feedback_tone.md")
+            .exists(),
+        "source untouched"
+    );
 
     // Re-running is a no-op; an edited source updates the same memory in place.
     let (plans, commit) = hippo::import::plan_and_import_claude(&v, &src, false, None).unwrap();
-    assert!(commit.is_none() && plans.iter().all(|p| p.status == hippo::import::Status::Unchanged), "{plans:?}");
+    assert!(
+        commit.is_none()
+            && plans
+                .iter()
+                .all(|p| p.status == hippo::import::Status::Unchanged),
+        "{plans:?}"
+    );
     std::fs::write(
         src.join("-Users-x-work-alpha/memory/feedback_tone.md"),
         "---\nname: Tone of voice\ndescription: be concise\nmetadata:\n  type: feedback\n---\nBe very concise.\n",
@@ -336,9 +462,17 @@ async fn import_claude_code_memories() {
     .unwrap();
     let (plans, commit) = hippo::import::plan_and_import_claude(&v, &src, false, None).unwrap();
     assert!(commit.is_some());
-    assert_eq!(hippo::import::count(&plans, hippo::import::Status::Updated), 1);
+    assert_eq!(
+        hippo::import::count(&plans, hippo::import::Status::Updated),
+        1
+    );
     assert_eq!(v.list().unwrap().len(), 3, "no duplicates");
-    assert!(v.read_memory("feedback-tone").unwrap().body.contains("very concise"));
+    assert!(
+        v.read_memory("feedback-tone")
+            .unwrap()
+            .body
+            .contains("very concise")
+    );
 }
 
 #[tokio::test]
@@ -348,20 +482,44 @@ async fn fast_commit_keeps_git_consistent() {
     let c1 = v.remember(&mem("a", "one")).unwrap().unwrap();
     let c2 = v.remember(&mem("a", "two")).unwrap().unwrap();
     assert_ne!(c1, c2);
-    assert_eq!(v.remember(&mem("a", "two")).unwrap(), None, "identical content → no commit");
+    assert_eq!(
+        v.remember(&mem("a", "two")).unwrap(),
+        None,
+        "identical content → no commit"
+    );
     v.remember(&mem("b", "bee")).unwrap();
     assert!(v.forget("b").unwrap());
     // Index and HEAD agree with the working tree; repository is sound.
     assert_eq!(v.git.run(["status", "--porcelain"]).unwrap(), "");
     assert!(v.git.try_run(["fsck", "--strict"]).unwrap().success);
-    assert!(v.git.run(["show", "HEAD:memories/a.md"]).unwrap().contains("two"));
-    assert!(!v.git.try_run(["cat-file", "-e", "HEAD:memories/b.md"]).unwrap().success);
+    assert!(
+        v.git
+            .run(["show", "HEAD:memories/a.md"])
+            .unwrap()
+            .contains("two")
+    );
+    assert!(
+        !v.git
+            .try_run(["cat-file", "-e", "HEAD:memories/b.md"])
+            .unwrap()
+            .success
+    );
     assert_eq!(v.git.count_commits("main").unwrap(), 5); // create + a + a + b + forget b
     // A later CLI commit builds the right tree (no stale cache-tree).
     std::fs::write(v.memory_path("c"), "---\nname: c\n---\nsee\n").unwrap();
     v.save("manual").unwrap();
-    assert!(v.git.run(["show", "HEAD:memories/a.md"]).unwrap().contains("two"));
-    assert!(v.git.run(["ls-tree", "-r", "--name-only", "HEAD"]).unwrap().contains("memories/c.md"));
+    assert!(
+        v.git
+            .run(["show", "HEAD:memories/a.md"])
+            .unwrap()
+            .contains("two")
+    );
+    assert!(
+        v.git
+            .run(["ls-tree", "-r", "--name-only", "HEAD"])
+            .unwrap()
+            .contains("memories/c.md")
+    );
     assert_eq!(v.git.run(["status", "--porcelain"]).unwrap(), "");
     // Backups and restores still round-trip.
     backup::backup(&v, &e.key, &e.remote).await.unwrap();
@@ -377,14 +535,38 @@ async fn import_recognises_legacy_project_named_stems() {
     let v = e.vault("a");
     let src = e.root.join("claude");
     // Real project dirs start with the home path, which the importer strips (`-Users-luc-work-picklescan`).
-    let proj = format!("{}-work-picklescan", dirs::home_dir().unwrap().to_string_lossy().replace(['/', '.'], "-"));
+    let proj = format!(
+        "{}-work-picklescan",
+        dirs::home_dir()
+            .unwrap()
+            .to_string_lossy()
+            .replace(['/', '.'], "-")
+    );
     let d = src.join(&proj).join("memory");
     std::fs::create_dir_all(&d).unwrap();
     std::fs::write(d.join("picklescan_venv.md"), "---\nname: picklescan_venv\ndescription: venv\ntype: reference\n---\nUse ~/.venv/picklescan.\n").unwrap();
-    std::fs::write(d.join("notes.md"), "---\nname: notes\ndescription: n\ntype: note\n---\nSee [[picklescan_venv]].\n").unwrap();
+    std::fs::write(
+        d.join("notes.md"),
+        "---\nname: notes\ndescription: n\ntype: note\n---\nSee [[picklescan_venv]].\n",
+    )
+    .unwrap();
     // Simulate what the first importer version wrote: no `claude_file`.
-    for (name, desc, kind, body) in [("picklescan-venv", "venv", "reference", "Use ~/.venv/picklescan.\n"), ("notes", "n", "note", "See [[picklescan-venv]].\n")] {
-        let mut m = Memory { name: name.into(), description: desc.into(), kind: kind.into(), body: body.into(), ..Default::default() };
+    for (name, desc, kind, body) in [
+        (
+            "picklescan-venv",
+            "venv",
+            "reference",
+            "Use ~/.venv/picklescan.\n",
+        ),
+        ("notes", "n", "note", "See [[picklescan-venv]].\n"),
+    ] {
+        let mut m = Memory {
+            name: name.into(),
+            description: desc.into(),
+            kind: kind.into(),
+            body: body.into(),
+            ..Default::default()
+        };
         m.tags = vec!["claude-code".into(), "picklescan".into()];
         m.extra.insert("source".into(), "claude-code".into());
         m.extra.insert("claude_project".into(), proj.clone());
@@ -392,9 +574,17 @@ async fn import_recognises_legacy_project_named_stems() {
     }
     v.save("legacy import").unwrap();
     let (plans, _) = hippo::import::plan_and_import_claude(&v, &src, false, None).unwrap();
-    assert_eq!(hippo::import::count(&plans, hippo::import::Status::New), 0, "{plans:?}");
+    assert_eq!(
+        hippo::import::count(&plans, hippo::import::Status::New),
+        0,
+        "{plans:?}"
+    );
     let names: Vec<String> = v.list().unwrap().into_iter().map(|m| m.name).collect();
-    assert_eq!(names, ["notes", "picklescan-venv"], "matched in place, no duplicates");
+    assert_eq!(
+        names,
+        ["notes", "picklescan-venv"],
+        "matched in place, no duplicates"
+    );
 }
 
 #[test]
@@ -412,7 +602,10 @@ fn cli_commits_are_backed_up_in_the_background() {
     let head = v.git.head_fast().unwrap();
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
     while v.git.rev_parse(VERIFIED_REF).unwrap() != head {
-        assert!(std::time::Instant::now() < deadline, "no backup after the CLI commit");
+        assert!(
+            std::time::Instant::now() < deadline,
+            "no backup after the CLI commit"
+        );
         std::thread::sleep(std::time::Duration::from_millis(50));
     }
 }

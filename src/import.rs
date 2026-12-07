@@ -53,7 +53,9 @@ impl Ledger {
     }
 
     fn seen(&self, id: &str) -> Option<&String> {
-        self.claude_code.get(id).or_else(|| self.claude_code_skipped.get(id))
+        self.claude_code
+            .get(id)
+            .or_else(|| self.claude_code_skipped.get(id))
     }
 
     fn save(&self, vault: &Path) -> Result<()> {
@@ -63,11 +65,25 @@ impl Ledger {
 
 /// Was this Claude file imported, then deleted in hippo? (Vaults from before the ledger.)
 fn deleted_after_import(vault: &Vault, slug: &str, stem: &str) -> bool {
-    [slugify(stem), slugify(&format!("{}-{stem}", short_project(slug)))].iter().any(|name| {
+    [
+        slugify(stem),
+        slugify(&format!("{}-{stem}", short_project(slug))),
+    ]
+    .iter()
+    .any(|name| {
         let file = format!("memories/{name}.md");
-        let Ok(c) = vault.git.run(["log", "-1", "--format=%H", "--diff-filter=D", "--", &file]) else { return false };
+        let Ok(c) = vault
+            .git
+            .run(["log", "-1", "--format=%H", "--diff-filter=D", "--", &file])
+        else {
+            return false;
+        };
         let c = c.trim();
-        !c.is_empty() && vault.git.run(["show", &format!("{c}^:{file}")]).is_ok_and(|t| t.contains(&format!("claude_project: {slug}")))
+        !c.is_empty()
+            && vault
+                .git
+                .run(["show", &format!("{c}^:{file}")])
+                .is_ok_and(|t| t.contains(&format!("claude_project: {slug}")))
     })
 }
 
@@ -78,7 +94,9 @@ fn imported_map(existing: &[Memory]) -> HashMap<(String, String), Memory> {
         if m.extra.get("source").map(String::as_str) != Some("claude-code") {
             continue;
         }
-        let Some(proj) = m.extra.get("claude_project") else { continue };
+        let Some(proj) = m.extra.get("claude_project") else {
+            continue;
+        };
         if let Some(stem) = m.extra.get("claude_file") {
             imported.insert((proj.clone(), slugify(stem)), m.clone());
         }
@@ -86,15 +104,25 @@ fn imported_map(existing: &[Memory]) -> HashMap<(String, String), Memory> {
     // Imports from before `claude_file` existed: the name is the stem, possibly prefixed with the
     // project on a collision. The plain name wins; the stripped form is only a fallback, so a stem
     // that itself starts with the project name (`picklescan_venv`) isn't mistaken for a new memory.
-    let legacy: Vec<&Memory> = existing.iter().filter(|m| m.extra.get("source").map(String::as_str) == Some("claude-code") && !m.extra.contains_key("claude_file")).collect();
+    let legacy: Vec<&Memory> = existing
+        .iter()
+        .filter(|m| {
+            m.extra.get("source").map(String::as_str) == Some("claude-code")
+                && !m.extra.contains_key("claude_file")
+        })
+        .collect();
     for m in &legacy {
         let proj = &m.extra["claude_project"];
-        imported.entry((proj.clone(), m.name.clone())).or_insert_with(|| (*m).clone());
+        imported
+            .entry((proj.clone(), m.name.clone()))
+            .or_insert_with(|| (*m).clone());
     }
     for m in &legacy {
         let proj = &m.extra["claude_project"];
         if let Some(stripped) = m.name.strip_prefix(&format!("{}-", short_project(proj))) {
-            imported.entry((proj.clone(), stripped.to_string())).or_insert_with(|| (*m).clone());
+            imported
+                .entry((proj.clone(), stripped.to_string()))
+                .or_insert_with(|| (*m).clone());
         }
     }
     imported
@@ -107,7 +135,13 @@ fn hash(text: &str) -> String {
 
 /// When the vault last imported from Claude Code, for vaults that did so before the ledger.
 fn last_import(vault: &Vault) -> Option<std::time::SystemTime> {
-    let t: u64 = vault.git.run(["log", "-1", "--format=%ct", "--grep=^import"]).ok()?.trim().parse().ok()?;
+    let t: u64 = vault
+        .git
+        .run(["log", "-1", "--format=%ct", "--grep=^import"])
+        .ok()?
+        .trim()
+        .parse()
+        .ok()?;
     Some(std::time::UNIX_EPOCH + std::time::Duration::from_secs(t))
 }
 
@@ -117,10 +151,16 @@ pub fn skip_claude(vault: &Vault, from: &Path) -> Result<()> {
     let mut ledger = Ledger::load(&vault.root)?.unwrap_or_default();
     for (slug, path) in sources(from)? {
         let stem = path.file_stem().unwrap().to_string_lossy().to_string();
-        ledger.claude_code_skipped.insert(format!("{slug}/{stem}"), hash(&std::fs::read_to_string(&path)?));
+        ledger.claude_code_skipped.insert(
+            format!("{slug}/{stem}"),
+            hash(&std::fs::read_to_string(&path)?),
+        );
     }
     ledger.save(&vault.root)?;
-    vault.commit_paths_locked(&[LEDGER.into()], "import: skip Claude Code's existing memories")?;
+    vault.commit_paths_locked(
+        &[LEDGER.into()],
+        "import: skip Claude Code's existing memories",
+    )?;
     Ok(())
 }
 
@@ -136,7 +176,10 @@ pub struct WriteBack {
 /// `links`: how Claude refers to each memory of the project (file stem, or the frontmatter name
 /// it had) → (hippo name, file stem).
 fn patch_claude(text: &str, m: &Memory, links: &HashMap<String, (String, String)>) -> String {
-    let (front, old_body) = match text.strip_prefix("---\n").and_then(|r| r.find("\n---\n").map(|e| e + 4 + 5)) {
+    let (front, old_body) = match text
+        .strip_prefix("---\n")
+        .and_then(|r| r.find("\n---\n").map(|e| e + 4 + 5))
+    {
         Some(end) => text.split_at(end),
         None => ("", text),
     };
@@ -158,7 +201,18 @@ fn patch_claude(text: &str, m: &Memory, links: &HashMap<String, (String, String)
     let mut front = front.to_string();
     if ours.description != m.description && !front.is_empty() {
         let desc = serde_json::to_string(&m.description.replace('\n', " ")).unwrap_or_default(); // a YAML string
-        front = front.lines().map(|l| if l.starts_with("description:") { format!("description: {desc}") } else { l.to_string() }).collect::<Vec<_>>().join("\n") + "\n";
+        front = front
+            .lines()
+            .map(|l| {
+                if l.starts_with("description:") {
+                    format!("description: {desc}")
+                } else {
+                    l.to_string()
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+            + "\n";
     }
     format!("{front}{body}")
 }
@@ -171,7 +225,9 @@ fn patch_claude(text: &str, m: &Memory, links: &HashMap<String, (String, String)
 pub fn write_back_claude(vault: &Vault, from: &Path) -> Result<WriteBack> {
     let mut done = WriteBack::default();
     let _lock = vault.lock()?;
-    let Some(before) = Ledger::load(&vault.root)? else { return Ok(done) };
+    let Some(before) = Ledger::load(&vault.root)? else {
+        return Ok(done);
+    };
     let existing = vault.list()?;
     let imported = imported_map(&existing);
     let names: std::collections::HashSet<&str> = existing.iter().map(|m| m.name.as_str()).collect();
@@ -179,21 +235,29 @@ pub fn write_back_claude(vault: &Vault, from: &Path) -> Result<WriteBack> {
     // Per Claude project, how its files link to each other, to compare and turn [[links]] back.
     let mut links: HashMap<String, HashMap<String, (String, String)>> = HashMap::new();
     for id in before.claude_code.keys() {
-        let Some((slug, stem)) = id.split_once('/') else { continue };
+        let Some((slug, stem)) = id.split_once('/') else {
+            continue;
+        };
         if let Some(m) = imported.get(&(slug.to_string(), slugify(stem))) {
             let l = links.entry(slug.to_string()).or_default();
             let target = (m.name.clone(), stem.to_string());
-            if let Ok(t) = std::fs::read_to_string(from.join(slug).join("memory").join(format!("{stem}.md"))) {
+            if let Ok(t) =
+                std::fs::read_to_string(from.join(slug).join("memory").join(format!("{stem}.md")))
+            {
                 l.insert(Memory::parse(stem, &t).name, target.clone());
             }
             l.insert(stem.to_string(), target);
         }
     }
     for (id, h) in &before.claude_code {
-        let Some((slug, stem)) = id.split_once('/') else { continue };
+        let Some((slug, stem)) = id.split_once('/') else {
+            continue;
+        };
         let dir = from.join(slug).join("memory");
         let path = dir.join(format!("{stem}.md"));
-        let Ok(text) = std::fs::read_to_string(&path) else { continue }; // another machine's, or gone
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            continue;
+        }; // another machine's, or gone
         if hash(&text) != *h {
             continue; // Claude changed it since: imported for review first
         }
@@ -213,7 +277,10 @@ pub fn write_back_claude(vault: &Vault, from: &Path) -> Result<WriteBack> {
                 std::fs::remove_file(&path)?;
                 let index = dir.join("MEMORY.md");
                 if let Ok(t) = std::fs::read_to_string(&index) {
-                    let kept: Vec<&str> = t.lines().filter(|l| !l.contains(&format!("({stem}.md)"))).collect();
+                    let kept: Vec<&str> = t
+                        .lines()
+                        .filter(|l| !l.contains(&format!("({stem}.md)")))
+                        .collect();
                     let next = kept.join("\n") + if t.ends_with('\n') { "\n" } else { "" };
                     if next != t {
                         crate::util::atomic_write(&index, next.as_bytes())?;
@@ -240,15 +307,33 @@ pub fn count(plans: &[Planned], s: Status) -> usize {
 pub fn default_claude_dir() -> PathBuf {
     match std::env::var_os("CLAUDE_CONFIG_DIR") {
         Some(d) => PathBuf::from(d).join("projects"),
-        None => dirs::home_dir().unwrap_or_default().join(".claude").join("projects"),
+        None => dirs::home_dir()
+            .unwrap_or_default()
+            .join(".claude")
+            .join("projects"),
     }
 }
 
 /// `-Users-luc-Documents-work-safetensors` → `safetensors`, for tags and collision prefixes.
 fn short_project(slug: &str) -> String {
-    let home = dirs::home_dir().map(|h| h.to_string_lossy().replace(['/', '.'], "-")).unwrap_or_default();
-    let mut s = slug.strip_prefix(&home).unwrap_or(slug).trim_start_matches('-').to_string();
-    for p in ["Documents-", "work-", "side-projects-", "scratch-", "code-", "src-", "dev-", "projects-"] {
+    let home = dirs::home_dir()
+        .map(|h| h.to_string_lossy().replace(['/', '.'], "-"))
+        .unwrap_or_default();
+    let mut s = slug
+        .strip_prefix(&home)
+        .unwrap_or(slug)
+        .trim_start_matches('-')
+        .to_string();
+    for p in [
+        "Documents-",
+        "work-",
+        "side-projects-",
+        "scratch-",
+        "code-",
+        "src-",
+        "dev-",
+        "projects-",
+    ] {
         if let Some(rest) = s.strip_prefix(p) {
             s = rest.to_string();
         }
@@ -273,7 +358,8 @@ fn resolve_dir(slug: &str) -> Option<PathBuf> {
                 return Some(p);
             }
         }
-        walk(base, &format!("{comp}-{tok}"), rest).or_else(|| walk(base, &format!("{comp}.{tok}"), rest))
+        walk(base, &format!("{comp}-{tok}"), rest)
+            .or_else(|| walk(base, &format!("{comp}.{tok}"), rest))
     }
     let parts: Vec<&str> = slug.trim_start_matches('-').split('-').collect();
     walk(Path::new("/"), "", &parts)
@@ -294,7 +380,9 @@ fn default_scope(reg: &mut Registry, kind: &str, slug: &str, short: &str) -> Opt
 
 fn sources(from: &Path) -> Result<Vec<(String, PathBuf)>> {
     let mut out = vec![];
-    for proj in std::fs::read_dir(from).with_context(|| format!("cannot read {}", from.display()))? {
+    for proj in
+        std::fs::read_dir(from).with_context(|| format!("cannot read {}", from.display()))?
+    {
         let proj = proj?.path();
         let mem_dir = proj.join("memory");
         if !mem_dir.is_dir() {
@@ -303,21 +391,34 @@ fn sources(from: &Path) -> Result<Vec<(String, PathBuf)>> {
         let slug = proj.file_name().unwrap().to_string_lossy().to_string();
         for e in std::fs::read_dir(&mem_dir)? {
             let p = e?.path();
-            if p.extension().is_some_and(|e| e == "md") && p.file_name().is_some_and(|n| n != "MEMORY.md") {
+            if p.extension().is_some_and(|e| e == "md")
+                && p.file_name().is_some_and(|n| n != "MEMORY.md")
+            {
                 out.push((slug.clone(), p));
             }
         }
     }
     // Newest first: on a name collision the most recently modified memory keeps the plain name.
-    out.sort_by_key(|(_, p)| std::cmp::Reverse(std::fs::metadata(p).and_then(|m| m.modified()).ok()));
+    out.sort_by_key(|(_, p)| {
+        std::cmp::Reverse(std::fs::metadata(p).and_then(|m| m.modified()).ok())
+    });
     Ok(out)
 }
 
 /// `agent`: who runs the import, if not the user (then imported memories are drafts to review).
-pub fn plan_and_import_claude(vault: &Vault, from: &Path, dry_run: bool, agent: Option<&str>) -> Result<(Vec<Planned>, Option<String>)> {
+pub fn plan_and_import_claude(
+    vault: &Vault,
+    from: &Path,
+    dry_run: bool,
+    agent: Option<&str>,
+) -> Result<(Vec<Planned>, Option<String>)> {
     let existing = vault.list()?;
     let imported = imported_map(&existing);
-    let taken_by_other: HashMap<String, ()> = existing.iter().filter(|m| m.extra.get("source").map(String::as_str) != Some("claude-code")).map(|m| (m.name.clone(), ())).collect();
+    let taken_by_other: HashMap<String, ()> = existing
+        .iter()
+        .filter(|m| m.extra.get("source").map(String::as_str) != Some("claude-code"))
+        .map(|m| (m.name.clone(), ()))
+        .collect();
 
     let mut used: HashMap<String, String> = HashMap::new(); // name → project slug
     let mut plans = vec![];
@@ -327,7 +428,11 @@ pub fn plan_and_import_claude(vault: &Vault, from: &Path, dry_run: bool, agent: 
     let before = Ledger::load(&vault.root)?;
     // Before the ledger, a file Claude hasn't touched since the last import is already in, or
     // was removed on purpose.
-    let cutoff = if before.is_none() && !imported.is_empty() { last_import(vault) } else { None };
+    let cutoff = if before.is_none() && !imported.is_empty() {
+        last_import(vault)
+    } else {
+        None
+    };
     let mut ledger = before.clone().unwrap_or_default();
     let mut taken = vec![]; // per source: already imported (or skipped) in this version
     let mut ids = vec![];
@@ -340,7 +445,11 @@ pub fn plan_and_import_claude(vault: &Vault, from: &Path, dry_run: bool, agent: 
         taken.push(match ledger.seen(&id) {
             Some(prev) => *prev == h,
             // Commit times are in whole seconds.
-            None => cutoff.is_some_and(|t| std::fs::metadata(&path).and_then(|m| m.modified()).is_ok_and(|m| m < t + std::time::Duration::from_secs(1))),
+            None => cutoff.is_some_and(|t| {
+                std::fs::metadata(&path)
+                    .and_then(|m| m.modified())
+                    .is_ok_and(|m| m < t + std::time::Duration::from_secs(1))
+            }),
         });
         ids.push((id, h, slug.clone(), stem.clone()));
         let secret = !taken[taken.len() - 1] && !crate::secrets::heuristic(&text).is_empty();
@@ -361,7 +470,15 @@ pub fn plan_and_import_claude(vault: &Vault, from: &Path, dry_run: bool, agent: 
         m.extra.insert("claude_project".into(), slug.clone());
         m.extra.insert("claude_file".into(), stem.clone());
         if m.description.is_empty() {
-            m.description = m.body.lines().map(|l| l.trim_start_matches('#').trim()).find(|l| !l.is_empty()).unwrap_or("").chars().take(120).collect();
+            m.description = m
+                .body
+                .lines()
+                .map(|l| l.trim_start_matches('#').trim())
+                .find(|l| !l.is_empty())
+                .unwrap_or("")
+                .chars()
+                .take(120)
+                .collect();
         }
         for t in ["claude-code".to_string(), project.clone()] {
             if !m.tags.contains(&t) {
@@ -370,7 +487,9 @@ pub fn plan_and_import_claude(vault: &Vault, from: &Path, dry_run: bool, agent: 
         }
         let prior = imported.get(&(slug.clone(), slugify(&stem)));
         // Keep a visibility already set (by the user or a previous import); else Claude's scope.
-        let scope = prior.and_then(|p| p.extra.get("visibility").cloned()).or_else(|| default_scope(&mut reg, &m.kind, &slug, &project));
+        let scope = prior
+            .and_then(|p| p.extra.get("visibility").cloned())
+            .or_else(|| default_scope(&mut reg, &m.kind, &slug, &project));
         if let Some(v) = scope {
             m.extra.insert("visibility".into(), v);
         }
@@ -378,9 +497,21 @@ pub fn plan_and_import_claude(vault: &Vault, from: &Path, dry_run: bool, agent: 
         let name = match prior {
             Some(p) => p.name.clone(), // keep the name it was imported under
             None => {
-                let clash = |n: &str| taken_by_other.contains_key(n) || used.get(n).is_some_and(|s| *s != slug) || imported.values().any(|p| p.name == n);
-                let n = if clash(&base) { slugify(&format!("{project}-{base}")) } else { base.clone() };
-                if clash(&n) { format!("{n}-{}", crate::util::random_hex(2)) } else { n }
+                let clash = |n: &str| {
+                    taken_by_other.contains_key(n)
+                        || used.get(n).is_some_and(|s| *s != slug)
+                        || imported.values().any(|p| p.name == n)
+                };
+                let n = if clash(&base) {
+                    slugify(&format!("{project}-{base}"))
+                } else {
+                    base.clone()
+                };
+                if clash(&n) {
+                    format!("{n}-{}", crate::util::random_hex(2))
+                } else {
+                    n
+                }
             }
         };
         used.insert(name.clone(), slug.clone());
@@ -389,7 +520,14 @@ pub fn plan_and_import_claude(vault: &Vault, from: &Path, dry_run: bool, agent: 
         map.insert(stem.clone(), name.clone());
         m.name = name.clone();
         let status = if secret { Status::Secret } else { Status::New };
-        plans.push(Planned { source: path.clone(), name: name.clone(), kind: m.kind.clone(), project, renamed: name != base, status });
+        plans.push(Planned {
+            source: path.clone(),
+            name: name.clone(),
+            kind: m.kind.clone(),
+            project,
+            renamed: name != base,
+            status,
+        });
         memories.push((slug, m, prior.cloned()));
     }
 
@@ -406,7 +544,14 @@ pub fn plan_and_import_claude(vault: &Vault, from: &Path, dry_run: bool, agent: 
             _ if taken[i] => Status::Unchanged,
             _ if plans[i].status == Status::Secret => Status::Secret,
             None => Status::New,
-            Some(p) if p.body == m.body && p.description == m.description && p.kind == m.kind && p.extra.get("visibility") == m.extra.get("visibility") => Status::Unchanged,
+            Some(p)
+                if p.body == m.body
+                    && p.description == m.description
+                    && p.kind == m.kind
+                    && p.extra.get("visibility") == m.extra.get("visibility") =>
+            {
+                Status::Unchanged
+            }
             Some(_) => Status::Updated,
         };
     }
@@ -429,14 +574,22 @@ pub fn plan_and_import_claude(vault: &Vault, from: &Path, dry_run: bool, agent: 
         }
     }
     let fresh_ledger = before.as_ref() != Some(&ledger);
-    let writes = plans.iter().any(|p| matches!(p.status, Status::New | Status::Updated));
+    let writes = plans
+        .iter()
+        .any(|p| matches!(p.status, Status::New | Status::Updated));
     if dry_run || (!writes && !fresh_ledger) {
         return Ok((plans, None));
     }
     let _lock = vault.lock()?;
     ledger.save(&vault.root)?;
     if !writes {
-        return Ok((plans, vault.commit_paths_locked(&[LEDGER.into()], "import: note what Claude Code memories hippo has")?));
+        return Ok((
+            plans,
+            vault.commit_paths_locked(
+                &[LEDGER.into()],
+                "import: note what Claude Code memories hippo has",
+            )?,
+        ));
     }
     // Merge with the registry as it is now: it may have changed since the start of the import.
     let mut fresh = Registry::load(&vault.root)?;
@@ -449,7 +602,11 @@ pub fn plan_and_import_claude(vault: &Vault, from: &Path, dry_run: bool, agent: 
             vault.write_memory(&m)?;
         }
     }
-    let msg = format!("import from Claude Code: {} new, {} updated", count(&plans, Status::New), count(&plans, Status::Updated));
+    let msg = format!(
+        "import from Claude Code: {} new, {} updated",
+        count(&plans, Status::New),
+        count(&plans, Status::Updated)
+    );
     let commit = vault.save_locked(&msg)?;
     Ok((plans, commit))
 }
