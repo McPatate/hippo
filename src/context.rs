@@ -12,14 +12,15 @@ pub const BUDGET: usize = 9500;
 /// Handoffs not picked up for this long are marked stale.
 const STALE_DAYS: i64 = 7;
 
-/// Handoffs first (work to pick up), then this project's memories, then how the user wants
-/// agents to work, then the rest; newest first within each group. Lines are cut once `budget` is reached.
+/// Handoffs first (work to pick up), then how the user wants agents to work, then this project's
+/// memories, then the rest; newest first within each group. Once `budget` is reached the rest is
+/// listed by name only, so the rules are the last thing a big project pushes out.
 pub fn index(memories: &[Memory], scope: &Scope, budget: usize) -> String {
     let mut seen: Vec<&Memory> = memories.iter().filter(|m| m.status() != Some("forget") && m.visible_in(scope)).collect();
     let rank = |m: &Memory| match (m.visibility(), m.kind.as_str()) {
         (_, "handoff") => 0,
-        (Visibility::Project(_), _) => 1,
-        (_, "feedback" | "user") => 2,
+        (_, "feedback" | "user") => 1,
+        (Visibility::Project(_), _) => 2,
         _ => 3,
     };
     seen.sort_by(|a, b| rank(a).cmp(&rank(b)).then(b.updated().cmp(&a.updated())).then(a.name.cmp(&b.name)));
@@ -37,16 +38,29 @@ pub fn index(memories: &[Memory], scope: &Scope, budget: usize) -> String {
             ks => format!(" in projects {}", ks.iter().map(|k| format!("`{k}`")).collect::<Vec<_>>().join(", ")),
         }
     );
+    // What naming every memory from `i` on would take.
+    let mut tail = vec![0; seen.len() + 1];
+    for (i, m) in seen.iter().enumerate().rev() {
+        tail[i] = tail[i + 1] + m.name.len() + 2;
+    }
     for (i, m) in seen.iter().enumerate() {
         let line = format!("- {} [{}]{} {}\n", m.name, label(m), if m.needs_review() { " (unconfirmed)" } else { "" }, m.description);
-        if out.len() + line.len() > budget {
-            out += &format!("- … {} more: `list_memories` or `search_memories`\n", seen.len() - i);
+        let rest = if i + 1 < seen.len() { MORE.len() + 12 + tail[i + 1].min(budget / 3) } else { 0 };
+        if out.len() + line.len() + rest > budget {
+            out += &format!("- … {} {MORE}", seen.len() - i);
+            let mut names = seen[i..].iter().map(|m| m.name.as_str()).peekable();
+            while let Some(name) = names.next_if(|n| out.len() + n.len() + 2 <= budget) {
+                out += &format!(" {name}{}", if names.peek().is_some() { "," } else { "" });
+            }
+            out += if names.peek().is_some() { " …\n" } else { "\n" };
             break;
         }
         out += &line;
     }
     out
 }
+
+const MORE: &str = "more, by name (`recall` them, or `search_memories`):";
 
 /// The type, and for a handoff its age: `handoff, 3h ago` (`, stale` once it sat for a week).
 fn label(m: &Memory) -> String {
@@ -105,7 +119,7 @@ mod tests {
         ];
         let idx = index(&ms, &scope, BUDGET);
         let names: Vec<&str> = idx.lines().skip(1).map(|l| l[2..].split(' ').next().unwrap()).collect();
-        assert_eq!(names, ["st-plan", "style", "misc"]);
+        assert_eq!(names, ["style", "st-plan", "misc"]);
         assert!(idx.starts_with("🦛 hippo: 3 memories"));
     }
 
@@ -119,18 +133,21 @@ mod tests {
         old.extra.insert("updated".into(), ago(9));
         let mut plan = mem("st-plan", "project", Some("project:st"));
         plan.extra.insert("updated".into(), ago(0));
-        let idx = index(&[mem("style", "feedback", None), plan, old, fresh], &scope, BUDGET);
+        let idx = index(&[plan, mem("style", "feedback", None), old, fresh], &scope, BUDGET);
         let lines: Vec<&str> = idx.lines().skip(1).collect();
         assert_eq!(lines[0], "- st-handoff-release [handoff, 3h ago] about st-handoff-release");
         assert_eq!(lines[1], "- st-handoff-ci [handoff, 9d ago, stale] about st-handoff-ci");
-        assert!(lines[2].starts_with("- st-plan [project] ") && lines[3].starts_with("- style [feedback] "), "{idx}");
+        assert!(lines[2].starts_with("- style [feedback] ") && lines[3].starts_with("- st-plan [project] "), "{idx}");
     }
 
     #[test]
     fn stays_within_budget() {
         let ms: Vec<Memory> = (0..100).map(|i| mem(&format!("m{i}"), "note", None)).collect();
-        let idx = index(&ms, &Scope::default(), 1000);
-        assert!(idx.len() < 1100 && idx.trim_end().ends_with("`search_memories`"));
+        let idx = index(&ms, &Scope::default(), 2000);
+        assert!(idx.len() <= 2010 && idx.contains("more, by name") && idx.trim_end().ends_with("m99"), "{idx}");
+        // Too many to even name: as many names as fit.
+        let idx = index(&ms, &Scope::default(), 400);
+        assert!(idx.len() <= 410 && idx.trim_end().ends_with('…'), "{idx}");
         assert!(index(&[], &Scope::default(), BUDGET).is_empty());
     }
 }
