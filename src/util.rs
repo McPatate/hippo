@@ -13,13 +13,8 @@ pub fn atomic_write(path: &Path, bytes: &[u8]) -> Result<()> {
     let name = path.file_name().context("path has no file name")?.to_string_lossy();
     let tmp = dir.join(format!(".{name}.tmp-{}", random_hex(6)));
     {
-        let mut f = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&tmp)
-            .with_context(|| format!("cannot create {}", tmp.display()))?;
-        f.write_all(bytes)
-            .with_context(|| format!("cannot write {} (disk full?)", tmp.display()))?;
+        let mut f = OpenOptions::new().write(true).create_new(true).open(&tmp).with_context(|| format!("cannot create {}", tmp.display()))?;
+        f.write_all(bytes).with_context(|| format!("cannot write {} (disk full?)", tmp.display()))?;
         sync_file(&f)?;
     }
     if let Err(e) = fs::rename(&tmp, path) {
@@ -78,16 +73,18 @@ pub fn ago(t: chrono::DateTime<chrono::Utc>) -> String {
 /// Replace $HOME prefix by `~` for display.
 pub fn pretty_path(p: &Path) -> String {
     if let Some(home) = dirs::home_dir()
-        && let Ok(rest) = p.strip_prefix(&home) {
-            return format!("~/{}", rest.display());
-        }
+        && let Ok(rest) = p.strip_prefix(&home)
+    {
+        return format!("~/{}", rest.display());
+    }
     p.display().to_string()
 }
 
 pub fn expand_tilde(s: &str) -> std::path::PathBuf {
     if let Some(rest) = s.strip_prefix("~/")
-        && let Some(home) = dirs::home_dir() {
-            return home.join(rest);
-        }
+        && let Some(home) = dirs::home_dir()
+    {
+        return home.join(rest);
+    }
     std::path::PathBuf::from(s)
 }

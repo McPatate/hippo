@@ -30,19 +30,13 @@ pub struct Memory {
 
 impl Memory {
     pub fn parse(name_hint: &str, text: &str) -> Self {
-        let mut m = Memory {
-            name: name_hint.to_string(),
-            kind: "note".into(),
-            ..Default::default()
-        };
+        let mut m = Memory { name: name_hint.to_string(), kind: "note".into(), ..Default::default() };
         let normalized = text.replace("\r\n", "\n");
         let Some(rest) = normalized.strip_prefix("---\n") else {
             m.body = normalized;
             return m;
         };
-        let Some(end) = rest.find("\n---\n").map(|i| (i, i + 5)).or_else(|| {
-            rest.strip_suffix("\n---").map(|r| (r.len(), rest.len()))
-        }) else {
+        let Some(end) = rest.find("\n---\n").map(|i| (i, i + 5)).or_else(|| rest.strip_suffix("\n---").map(|r| (r.len(), rest.len()))) else {
             m.body = normalized;
             return m;
         };
@@ -54,14 +48,7 @@ impl Memory {
                 "name" if !v.is_empty() => m.name = v,
                 "description" => m.description = v,
                 "type" | "kind" => m.kind = v,
-                "tags" => {
-                    m.tags = v
-                        .trim_matches(|c| c == '[' || c == ']')
-                        .split(',')
-                        .map(|t| t.trim().trim_matches('"').to_string())
-                        .filter(|t| !t.is_empty())
-                        .collect()
-                }
+                "tags" => m.tags = v.trim_matches(|c| c == '[' || c == ']').split(',').map(|t| t.trim().trim_matches('"').to_string()).filter(|t| !t.is_empty()).collect(),
                 _ => {
                     m.extra.insert(k.to_string(), v);
                 }

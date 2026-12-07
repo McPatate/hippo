@@ -23,10 +23,7 @@ fn merge() -> Change {
     Change {
         title: "merge into pr-style".into(),
         why: "they say the same thing".into(),
-        ops: vec![
-            Op::Write(mem("pr-style", "Conventional commits. One intent per PR.")),
-            Op::Remove { name: "atomic-prs".into(), into: Some("pr-style".into()) },
-        ],
+        ops: vec![Op::Write(mem("pr-style", "Conventional commits. One intent per PR.")), Op::Remove { name: "atomic-prs".into(), into: Some("pr-style".into()) }],
     }
 }
 

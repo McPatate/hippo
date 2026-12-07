@@ -46,11 +46,7 @@ pub struct GitOutput {
 
 impl Git {
     pub fn new(dir: impl Into<PathBuf>, device_id: &str) -> Self {
-        Self {
-            dir: dir.into(),
-            author: "hippo".into(),
-            email: format!("{device_id}@hippo.local"),
-        }
+        Self { dir: dir.into(), author: "hippo".into(), email: format!("{device_id}@hippo.local") }
     }
 
     pub fn dir(&self) -> &Path {
@@ -96,15 +92,8 @@ impl Git {
         I: IntoIterator<Item = S>,
         S: AsRef<OsStr>,
     {
-        let args: Vec<String> = args
-            .into_iter()
-            .map(|a| a.as_ref().to_string_lossy().into_owned())
-            .collect();
-        let out = self
-            .command()
-            .args(&args)
-            .output()
-            .with_context(|| format!("failed to run git {}", args.join(" ")))?;
+        let args: Vec<String> = args.into_iter().map(|a| a.as_ref().to_string_lossy().into_owned()).collect();
+        let out = self.command().args(&args).output().with_context(|| format!("failed to run git {}", args.join(" ")))?;
         Ok((args, out))
     }
 
@@ -116,11 +105,7 @@ impl Git {
     {
         let (args, out) = self.exec(args)?;
         if !out.status.success() {
-            bail!(
-                "git {} failed: {}",
-                args.join(" "),
-                String::from_utf8_lossy(&out.stderr).trim()
-            );
+            bail!("git {} failed: {}", args.join(" "), String::from_utf8_lossy(&out.stderr).trim());
         }
         Ok(String::from_utf8_lossy(&out.stdout).into_owned())
     }
@@ -132,11 +117,7 @@ impl Git {
         S: AsRef<OsStr>,
     {
         let (_, out) = self.exec(args)?;
-        Ok(GitOutput {
-            success: out.status.success(),
-            stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
-            stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
-        })
+        Ok(GitOutput { success: out.status.success(), stdout: String::from_utf8_lossy(&out.stdout).into_owned(), stderr: String::from_utf8_lossy(&out.stderr).into_owned() })
     }
 
     pub fn init(&self) -> Result<()> {
@@ -151,9 +132,7 @@ impl Git {
     }
 
     pub fn is_ancestor(&self, ancestor: &str, descendant: &str) -> Result<bool> {
-        Ok(self
-            .try_run(["merge-base", "--is-ancestor", ancestor, descendant])?
-            .success)
+        Ok(self.try_run(["merge-base", "--is-ancestor", ancestor, descendant])?.success)
     }
 
     pub fn update_ref(&self, name: &str, commit: &str) -> Result<()> {
@@ -213,13 +192,7 @@ impl Git {
                         e.stat = stat;
                     }
                     None => {
-                        index.dangerously_push_entry(
-                            stat,
-                            blob,
-                            gix::index::entry::Flags::empty(),
-                            gix::index::entry::Mode::FILE,
-                            path,
-                        );
+                        index.dangerously_push_entry(stat, blob, gix::index::entry::Flags::empty(), gix::index::entry::Mode::FILE, path);
                         index.sort_entries();
                     }
                 }
@@ -232,11 +205,7 @@ impl Git {
         if tree == head_tree {
             return Ok(None);
         }
-        let sig = gix::actor::Signature {
-            name: self.author.as_str().into(),
-            email: self.email.as_str().into(),
-            time: gix::date::Time::now_local_or_utc(),
-        };
+        let sig = gix::actor::Signature { name: self.author.as_str().into(), email: self.email.as_str().into(), time: gix::date::Time::now_local_or_utc() };
         let mut buf = gix::date::parse::TimeBuf::default();
         let sig_ref = sig.to_ref(&mut buf);
         let id = repo.commit_as(sig_ref, sig_ref, "HEAD", message, tree, [head.id])?;
@@ -251,12 +220,13 @@ impl Git {
         let git_dir = self.dir.join(".git");
         if let Ok(head) = std::fs::read_to_string(git_dir.join("HEAD"))
             && let Some(r) = head.trim().strip_prefix("ref: ")
-                && let Ok(id) = std::fs::read_to_string(git_dir.join(r)) {
-                    let id = id.trim();
-                    if id.len() >= 40 && id.chars().all(|c| c.is_ascii_hexdigit()) {
-                        return Ok(Some(id.to_string()));
-                    }
-                }
+            && let Ok(id) = std::fs::read_to_string(git_dir.join(r))
+        {
+            let id = id.trim();
+            if id.len() >= 40 && id.chars().all(|c| c.is_ascii_hexdigit()) {
+                return Ok(Some(id.to_string()));
+            }
+        }
         self.rev_parse("HEAD")
     }
 

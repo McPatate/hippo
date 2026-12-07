@@ -18,7 +18,9 @@ const END: &str = "<!-- hippo:end -->";
 /// The managed instructions: the same for every harness, but for what only one of them has.
 pub(crate) fn instructions(harness: &str) -> String {
     let (auto_memory, review) = match harness {
-        "claude" => ("- Your own auto memory is collected into hippo at each session start (as drafts the user reviews), so other agents and machines get it too.\n", "/hippo review"),
+        "claude" => {
+            ("- Your own auto memory is collected into hippo at each session start (as drafts the user reviews), so other agents and machines get it too.\n", "/hippo review")
+        }
         _ => ("", "/skill:hippo review"),
     };
     format!(
@@ -53,11 +55,7 @@ pub(crate) fn command_available(command: &str) -> bool {
 }
 
 pub(crate) fn exe() -> String {
-    std::env::current_exe()
-        .ok()
-        .and_then(|p| p.canonicalize().ok())
-        .map(|p| p.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "hippo".into())
+    std::env::current_exe().ok().and_then(|p| p.canonicalize().ok()).map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|| "hippo".into())
 }
 
 fn sh_quote(s: &str) -> String {
@@ -84,10 +82,7 @@ pub struct Report {
 
 /// Is hippo registered as a user-scope MCP server?
 pub fn mcp_connected() -> bool {
-    Command::new("claude")
-        .args(["mcp", "get", "hippo"])
-        .output()
-        .is_ok_and(|o| o.status.success() && String::from_utf8_lossy(&o.stdout).contains("User"))
+    Command::new("claude").args(["mcp", "get", "hippo"]).output().is_ok_and(|o| o.status.success() && String::from_utf8_lossy(&o.stdout).contains("User"))
 }
 
 fn connect_mcp() -> Result<String> {
@@ -99,10 +94,7 @@ fn connect_mcp() -> Result<String> {
         // The hippo binary moved (e.g. cargo → prebuilt): re-register at the new path.
         Command::new("claude").args(["mcp", "remove", "-s", "user", "hippo"]).output()?;
     }
-    let out = Command::new("claude")
-        .args(["mcp", "add", "-s", "user", "hippo", "--", &exe(), "mcp"])
-        .output()
-        .context("could not run `claude`")?;
+    let out = Command::new("claude").args(["mcp", "add", "-s", "user", "hippo", "--", &exe(), "mcp"]).output().context("could not run `claude`")?;
     if !out.status.success() {
         bail!("`claude mcp add` failed: {}", String::from_utf8_lossy(&out.stderr).trim());
     }
@@ -112,10 +104,7 @@ fn connect_mcp() -> Result<String> {
 fn disconnect_mcp() -> String {
     let mut removed = vec![];
     for scope in ["user", "local"] {
-        let ok = Command::new("claude")
-            .args(["mcp", "remove", "-s", scope, "hippo"])
-            .output()
-            .is_ok_and(|o| o.status.success());
+        let ok = Command::new("claude").args(["mcp", "remove", "-s", scope, "hippo"]).output().is_ok_and(|o| o.status.success());
         if ok {
             removed.push(scope);
         }
@@ -398,10 +387,7 @@ fn guarded_paths() -> Vec<String> {
 }
 
 fn deny_rules() -> Vec<String> {
-    guarded_paths()
-        .iter()
-        .flat_map(|p| [format!("Read({p})"), format!("Read({p}/**)"), format!("Edit({p})"), format!("Edit({p}/**)")])
-        .collect()
+    guarded_paths().iter().flat_map(|p| [format!("Read({p})"), format!("Read({p}/**)"), format!("Edit({p})"), format!("Edit({p}/**)")]).collect()
 }
 
 /// Deny Claude's file tools (and the Bash file commands it recognises) access to hippo's files,

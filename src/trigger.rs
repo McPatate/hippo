@@ -74,10 +74,9 @@ pub fn fired<'a>(memories: &[&'a Memory], text: &str) -> Vec<(&'a Memory, String
 }
 
 const COMMON: &[&str] = &[
-    "about", "after", "again", "also", "avoid", "before", "being", "could", "does", "doing", "done", "each", "from", "have", "here", "into", "just",
-    "keep", "like", "make", "more", "most", "much", "must", "need", "never", "only", "other", "over", "please", "should", "some", "such", "than",
-    "that", "their", "them", "then", "there", "these", "they", "thing", "this", "those", "want", "what", "when", "where", "which", "while", "will",
-    "with", "without", "would", "your",
+    "about", "after", "again", "also", "avoid", "before", "being", "could", "does", "doing", "done", "each", "from", "have", "here", "into", "just", "keep", "like", "make",
+    "more", "most", "much", "must", "need", "never", "only", "other", "over", "please", "should", "some", "such", "than", "that", "their", "them", "then", "there", "these",
+    "they", "thing", "this", "those", "want", "what", "when", "where", "which", "while", "will", "with", "without", "would", "your",
 ];
 
 fn words(s: &str) -> BTreeSet<String> {

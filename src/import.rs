@@ -86,10 +86,7 @@ fn imported_map(existing: &[Memory]) -> HashMap<(String, String), Memory> {
     // Imports from before `claude_file` existed: the name is the stem, possibly prefixed with the
     // project on a collision. The plain name wins; the stripped form is only a fallback, so a stem
     // that itself starts with the project name (`picklescan_venv`) isn't mistaken for a new memory.
-    let legacy: Vec<&Memory> = existing
-        .iter()
-        .filter(|m| m.extra.get("source").map(String::as_str) == Some("claude-code") && !m.extra.contains_key("claude_file"))
-        .collect();
+    let legacy: Vec<&Memory> = existing.iter().filter(|m| m.extra.get("source").map(String::as_str) == Some("claude-code") && !m.extra.contains_key("claude_file")).collect();
     for m in &legacy {
         let proj = &m.extra["claude_project"];
         imported.entry((proj.clone(), m.name.clone())).or_insert_with(|| (*m).clone());
@@ -320,11 +317,7 @@ fn sources(from: &Path) -> Result<Vec<(String, PathBuf)>> {
 pub fn plan_and_import_claude(vault: &Vault, from: &Path, dry_run: bool, agent: Option<&str>) -> Result<(Vec<Planned>, Option<String>)> {
     let existing = vault.list()?;
     let imported = imported_map(&existing);
-    let taken_by_other: HashMap<String, ()> = existing
-        .iter()
-        .filter(|m| m.extra.get("source").map(String::as_str) != Some("claude-code"))
-        .map(|m| (m.name.clone(), ()))
-        .collect();
+    let taken_by_other: HashMap<String, ()> = existing.iter().filter(|m| m.extra.get("source").map(String::as_str) != Some("claude-code")).map(|m| (m.name.clone(), ())).collect();
 
     let mut used: HashMap<String, String> = HashMap::new(); // name → project slug
     let mut plans = vec![];
@@ -456,11 +449,7 @@ pub fn plan_and_import_claude(vault: &Vault, from: &Path, dry_run: bool, agent: 
             vault.write_memory(&m)?;
         }
     }
-    let msg = format!(
-        "import from Claude Code: {} new, {} updated",
-        count(&plans, Status::New),
-        count(&plans, Status::Updated)
-    );
+    let msg = format!("import from Claude Code: {} new, {} updated", count(&plans, Status::New), count(&plans, Status::Updated));
     let commit = vault.save_locked(&msg)?;
     Ok((plans, commit))
 }

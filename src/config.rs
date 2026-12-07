@@ -17,9 +17,7 @@ pub fn hippo_home() -> PathBuf {
     if let Ok(p) = std::env::var("HIPPO_HOME") {
         return PathBuf::from(p);
     }
-    dirs::home_dir()
-        .unwrap_or_else(|| PathBuf::from("."))
-        .join(".hippo")
+    dirs::home_dir().unwrap_or_else(|| PathBuf::from(".")).join(".hippo")
 }
 
 pub fn key_path() -> PathBuf {
@@ -110,10 +108,7 @@ impl RemoteConfig {
     fn hf(s: &str) -> Result<Self> {
         let s = s.trim_matches('/');
         let parts: Vec<&str> = s.split('/').collect();
-        anyhow::ensure!(
-            parts.len() == 2 && parts.iter().all(|p| !p.is_empty()),
-            "expected a bucket like `username/hippo`, got `{s}`"
-        );
+        anyhow::ensure!(parts.len() == 2 && parts.iter().all(|p| !p.is_empty()), "expected a bucket like `username/hippo`, got `{s}`");
         Ok(Self::Hf { bucket: s.to_string() })
     }
 
@@ -145,12 +140,8 @@ impl VaultConfig {
 
     pub fn load(vault: &Path) -> Result<Self> {
         let p = Self::path(vault);
-        let text = std::fs::read_to_string(&p).with_context(|| {
-            format!(
-                "{} is not a hippo vault (missing .hippo/vault.toml)\n  → Create one with `hippo init`",
-                vault.display()
-            )
-        })?;
+        let text =
+            std::fs::read_to_string(&p).with_context(|| format!("{} is not a hippo vault (missing .hippo/vault.toml)\n  → Create one with `hippo init`", vault.display()))?;
         toml::from_str(&text).with_context(|| format!("invalid vault config {}", p.display()))
     }
 

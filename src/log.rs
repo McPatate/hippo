@@ -31,8 +31,5 @@ pub fn record(vault: &Path, action: &str, details: Value) {
 pub fn tail(vault: &Path, n: usize) -> Vec<Value> {
     let text = std::fs::read_to_string(vault.join(".hippo").join("log.jsonl")).unwrap_or_default();
     let lines: Vec<&str> = text.lines().collect();
-    lines[lines.len().saturating_sub(n)..]
-        .iter()
-        .filter_map(|l| serde_json::from_str(l).ok())
-        .collect()
+    lines[lines.len().saturating_sub(n)..].iter().filter_map(|l| serde_json::from_str(l).ok()).collect()
 }

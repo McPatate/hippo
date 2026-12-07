@@ -39,14 +39,7 @@ impl Env {
         v
     }
     async fn restore_to(&self, name: &str) -> anyhow::Result<Vault> {
-        let r = backup::restore(
-            &self.remote,
-            &self.rc,
-            &self.key,
-            &self.root.join(name),
-            RestoreOptions { vault_id: None, device: None },
-        )
-        .await?;
+        let r = backup::restore(&self.remote, &self.rc, &self.key, &self.root.join(name), RestoreOptions { vault_id: None, device: None }).await?;
         Ok(r.vault)
     }
     fn bundles(&self) -> Vec<PathBuf> {
@@ -55,7 +48,11 @@ impl Env {
             if let Ok(rd) = std::fs::read_dir(d) {
                 for e in rd.flatten() {
                     let p = e.path();
-                    if p.is_dir() { walk(&p, out) } else if p.to_string_lossy().ends_with(".bundle.age") { out.push(p) }
+                    if p.is_dir() {
+                        walk(&p, out)
+                    } else if p.to_string_lossy().ends_with(".bundle.age") {
+                        out.push(p)
+                    }
                 }
             }
         }
@@ -303,7 +300,11 @@ async fn import_claude_code_memories() {
     let v = e.vault("a");
     let src = e.root.join("claude");
     for (proj, file, text) in [
-        ("-Users-x-work-alpha", "feedback_tone.md", "---\nname: Tone of voice\ndescription: be concise\nmetadata:\n  type: feedback\n  originSessionId: abc\n---\nBe concise. See [[user_profile]].\n"),
+        (
+            "-Users-x-work-alpha",
+            "feedback_tone.md",
+            "---\nname: Tone of voice\ndescription: be concise\nmetadata:\n  type: feedback\n  originSessionId: abc\n---\nBe concise. See [[user_profile]].\n",
+        ),
         ("-Users-x-work-alpha", "user_profile.md", "---\nname: user_profile\ndescription: who\ntype: user\n---\nRust dev.\n"),
         ("-Users-x-work-alpha", "MEMORY.md", "- [Tone](feedback_tone.md)\n"),
         ("-Users-x-work-beta", "user_profile.md", "---\nname: user_profile\ndescription: other\ntype: user\n---\nDifferent content.\n"),
@@ -328,7 +329,11 @@ async fn import_claude_code_memories() {
     // Re-running is a no-op; an edited source updates the same memory in place.
     let (plans, commit) = hippo::import::plan_and_import_claude(&v, &src, false, None).unwrap();
     assert!(commit.is_none() && plans.iter().all(|p| p.status == hippo::import::Status::Unchanged), "{plans:?}");
-    std::fs::write(src.join("-Users-x-work-alpha/memory/feedback_tone.md"), "---\nname: Tone of voice\ndescription: be concise\nmetadata:\n  type: feedback\n---\nBe very concise.\n").unwrap();
+    std::fs::write(
+        src.join("-Users-x-work-alpha/memory/feedback_tone.md"),
+        "---\nname: Tone of voice\ndescription: be concise\nmetadata:\n  type: feedback\n---\nBe very concise.\n",
+    )
+    .unwrap();
     let (plans, commit) = hippo::import::plan_and_import_claude(&v, &src, false, None).unwrap();
     assert!(commit.is_some());
     assert_eq!(hippo::import::count(&plans, hippo::import::Status::Updated), 1);

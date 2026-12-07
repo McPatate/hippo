@@ -6,12 +6,7 @@ use std::process::Command;
 fn bool_env_flags_accept_1() {
     let tmp = tempfile::tempdir().unwrap();
     for (var, args) in [("HIPPO_PIXEL", vec!["statusline"]), ("HIPPO_AGENT_MODE", vec!["status"])] {
-        let out = Command::new(env!("CARGO_BIN_EXE_hippo"))
-            .args(&args)
-            .env(var, "1")
-            .env("HIPPO_HOME", tmp.path())
-            .output()
-            .unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_hippo")).args(&args).env(var, "1").env("HIPPO_HOME", tmp.path()).output().unwrap();
         let err = String::from_utf8_lossy(&out.stderr);
         assert!(!err.contains("invalid value"), "{var}=1 rejected: {err}");
     }
@@ -161,9 +156,7 @@ fn a_matching_tool_call_gets_the_memory_once_per_session() {
         write!(child.stdin.take().unwrap(), "{input}").unwrap();
         String::from_utf8(child.wait_with_output().unwrap().stdout).unwrap()
     };
-    let ssh = |session: &str| {
-        serde_json::json!({"cwd": tmp.path(), "session_id": session, "hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": "ssh pop-os uptime"}})
-    };
+    let ssh = |session: &str| serde_json::json!({"cwd": tmp.path(), "session_id": session, "hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": "ssh pop-os uptime"}});
     let out: serde_json::Value = serde_json::from_str(&run(&["match", "--claude"], ssh("aaaaaaaa-1"))).unwrap();
     assert_eq!(out["hookSpecificOutput"]["hookEventName"], "PreToolUse");
     let text = out["hookSpecificOutput"]["additionalContext"].as_str().unwrap();

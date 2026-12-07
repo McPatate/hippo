@@ -62,10 +62,14 @@ fn entropy(s: &str) -> f64 {
         counts[b as usize] += 1;
     }
     let n = s.len() as f64;
-    counts.iter().filter(|&&c| c > 0).map(|&c| {
-        let p = c as f64 / n;
-        -p * p.log2()
-    }).sum()
+    counts
+        .iter()
+        .filter(|&&c| c > 0)
+        .map(|&c| {
+            let p = c as f64 / n;
+            -p * p.log2()
+        })
+        .sum()
 }
 
 fn looks_random(s: &str) -> bool {
@@ -73,35 +77,21 @@ fn looks_random(s: &str) -> bool {
     if s.split(['/', '-', '_', '.']).map(str::len).max().unwrap_or(0) < 24 {
         return false;
     }
-    let (up, low, dig) = (
-        s.chars().any(|c| c.is_ascii_uppercase()),
-        s.chars().any(|c| c.is_ascii_lowercase()),
-        s.chars().any(|c| c.is_ascii_digit()),
-    );
+    let (up, low, dig) = (s.chars().any(|c| c.is_ascii_uppercase()), s.chars().any(|c| c.is_ascii_lowercase()), s.chars().any(|c| c.is_ascii_digit()));
     let hex = s.chars().all(|c| c.is_ascii_hexdigit());
     up && low && dig && !hex && entropy(s) >= 4.2
 }
 
 fn is_placeholder(v: &str) -> bool {
     let l = v.to_lowercase();
-    ["<", ">", "...", "…", "xxx", "${", "{{", "redacted", "example", "changeme", "your_", "your-", "******"]
-        .iter()
-        .any(|p| l.contains(p))
+    ["<", ">", "...", "…", "xxx", "${", "{{", "redacted", "example", "changeme", "your_", "your-", "******"].iter().any(|p| l.contains(p))
 }
 
 /// Fast offline scan of one text.
 pub fn heuristic(text: &str) -> Vec<Finding> {
     let mut out = vec![];
     for (i, line) in text.lines().enumerate() {
-        let mut hit = |kind: &str, m: &str| {
-            out.push(Finding {
-                kind: kind.into(),
-                file: None,
-                line: Some(i + 1),
-                preview: redact(m),
-                source: "heuristic".into(),
-            })
-        };
+        let mut hit = |kind: &str, m: &str| out.push(Finding { kind: kind.into(), file: None, line: Some(i + 1), preview: redact(m), source: "heuristic".into() });
         let mut matched = false;
         for (kind, re) in PATTERNS.iter() {
             if let Some(m) = re.find(line) {
@@ -149,10 +139,7 @@ fn run_trufflehog(args: &[&str]) -> Result<Option<Vec<Finding>>> {
     if !trufflehog_available() {
         return Ok(None);
     }
-    let out = Command::new("trufflehog")
-        .args(args)
-        .args(["--no-verification", "--no-update", "--json", "--log-level=-1"])
-        .output()?;
+    let out = Command::new("trufflehog").args(args).args(["--no-verification", "--no-update", "--json", "--log-level=-1"]).output()?;
     let mut findings = vec![];
     for line in String::from_utf8_lossy(&out.stdout).lines() {
         let Ok(f) = serde_json::from_str::<TfFinding>(line) else { continue };

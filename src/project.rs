@@ -92,8 +92,7 @@ impl Registry {
         match std::fs::read_to_string(vault.join(FILE)) {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Registry::default()),
             Err(e) => Err(e.into()),
-            Ok(t) => toml::from_str(&t)
-                .with_context(|| format!("{FILE} in your vault is unreadable (an unresolved merge?)\n  → Fix it by hand, then retry")),
+            Ok(t) => toml::from_str(&t).with_context(|| format!("{FILE} in your vault is unreadable (an unresolved merge?)\n  → Fix it by hand, then retry")),
         }
     }
 
@@ -118,9 +117,7 @@ impl Registry {
     /// matcher at all yet: safe to learn `id`'s identities into it.
     fn owns(&self, key: &str, id: &Ident) -> bool {
         let home = id.home().to_string_lossy();
-        self.projects.get(key).is_some_and(|p| {
-            p.roots.iter().any(|r| id.roots.contains(r)) || p.paths.iter().any(|q| *q == home) || (p.roots.is_empty() && p.paths.is_empty())
-        })
+        self.projects.get(key).is_some_and(|p| p.roots.iter().any(|r| id.roots.contains(r)) || p.paths.iter().any(|q| *q == home) || (p.roots.is_empty() && p.paths.is_empty()))
     }
 
     pub fn save(&self, vault: &Path) -> Result<()> {
@@ -129,17 +126,12 @@ impl Registry {
 
     /// Keys this folder belongs to: by root commit, else by path (longest prefix wins).
     pub fn resolve(&self, id: &Ident) -> Vec<String> {
-        let by_root: Vec<String> =
-            self.projects.iter().filter(|(_, p)| p.roots.iter().any(|r| id.roots.contains(r))).map(|(k, _)| k.clone()).collect();
+        let by_root: Vec<String> = self.projects.iter().filter(|(_, p)| p.roots.iter().any(|r| id.roots.contains(r))).map(|(k, _)| k.clone()).collect();
         if !by_root.is_empty() {
             return by_root;
         }
-        let best = self
-            .projects
-            .iter()
-            .flat_map(|(k, p)| p.paths.iter().map(move |path| (k, path)))
-            .filter(|(_, path)| id.dir.starts_with(path))
-            .max_by_key(|(_, path)| path.len());
+        let best =
+            self.projects.iter().flat_map(|(k, p)| p.paths.iter().map(move |path| (k, path))).filter(|(_, path)| id.dir.starts_with(path)).max_by_key(|(_, path)| path.len());
         best.map(|(k, _)| vec![k.clone()]).unwrap_or_default()
     }
 

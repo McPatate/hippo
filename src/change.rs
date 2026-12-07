@@ -88,11 +88,7 @@ fn set_visibility(m: &mut Memory, v: &str) {
 /// with what the user last approved, a proposal with the files as they are.
 pub fn describe(vault: &Vault, ops: &[Op], pending: bool) -> Vec<String> {
     let before = |name: &str| -> Option<Memory> {
-        if pending {
-            vault.approved_version(name).ok().flatten().map(|t| Memory::parse(&slugify(name), &t))
-        } else {
-            vault.read_memory(name).ok()
-        }
+        if pending { vault.approved_version(name).ok().flatten().map(|t| Memory::parse(&slugify(name), &t)) } else { vault.read_memory(name).ok() }
     };
     let vis = |m: &Memory| match m.visibility() {
         Visibility::All => "everywhere".to_string(),
@@ -527,9 +523,7 @@ impl Pending {
     /// Reviewable from `scope`: each memory is seen there now or was before the change, so a
     /// memory moved to another project can still be decided where it came from.
     pub fn visible_in(&self, vault: &Vault, scope: &crate::project::Scope) -> bool {
-        self.members.iter().all(|m| {
-            m.visible_in(scope) || vault.approved_version(&m.name).ok().flatten().is_some_and(|t| Memory::parse(&m.name, &t).visible_in(scope))
-        })
+        self.members.iter().all(|m| m.visible_in(scope) || vault.approved_version(&m.name).ok().flatten().is_some_and(|t| Memory::parse(&m.name, &t).visible_in(scope)))
     }
 
     /// Where its memories are seen: project keys, `everywhere` or `private`.

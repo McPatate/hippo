@@ -80,7 +80,17 @@ async fn main() {
     let (mut idx, _) = time(|| Index::open(&v.root).unwrap());
     let (_, d) = time(|| idx.refresh(&v.memories_dir()).unwrap());
     rec!("index_build_ms", format!("{:.1} ms", d.as_secs_f64() * 1e3), (d.as_secs_f64() * 1e3).into());
-    let q = Stats((0..100).map(|i| time(|| { idx.refresh(&v.memories_dir()).unwrap(); idx.search(&format!("keyword-{} rust", i % n), 10).unwrap() }).1).collect());
+    let q = Stats(
+        (0..100)
+            .map(|i| {
+                time(|| {
+                    idx.refresh(&v.memories_dir()).unwrap();
+                    idx.search(&format!("keyword-{} rust", i % n), 10).unwrap()
+                })
+                .1
+            })
+            .collect(),
+    );
     rec!("search_warm_p50_ms", format!("{:.2} ms (incl. refresh check)", q.pct(0.5)), q.pct(0.5).into());
 
     // backup: full then incremental
@@ -110,9 +120,7 @@ async fn main() {
 
     // CLI cold start (status)
     let bin = env!("CARGO_BIN_EXE_hippo");
-    let c = Stats((0..10).map(|_| time(|| {
-        std::process::Command::new(bin).args(["--human", "--vault"]).arg(&v.root).arg("status").output().unwrap()
-    }).1).collect());
+    let c = Stats((0..10).map(|_| time(|| std::process::Command::new(bin).args(["--human", "--vault"]).arg(&v.root).arg("status").output().unwrap()).1).collect());
     rec!("cli_status_p50_ms", format!("{:.1} ms", c.pct(0.5)), c.pct(0.5).into());
 
     // Optional: real HF bucket

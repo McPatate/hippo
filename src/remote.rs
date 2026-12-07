@@ -59,10 +59,7 @@ impl Remote {
                 Backend::Hf(client.bucket(owner, name))
             }
         };
-        Ok(Self {
-            backend,
-            faults: Arc::default(),
-        })
+        Ok(Self { backend, faults: Arc::default() })
     }
 
     fn take_fault(&self, key: &str, f: impl FnOnce(&mut Faults) -> &mut bool) -> bool {
@@ -96,10 +93,7 @@ impl Remote {
             Backend::Hf(bucket) => {
                 bucket
                     .upload_source_files()
-                    .files(vec![(
-                        key.to_string(),
-                        hf_hub::repository::AddSource::bytes(bytes.to_vec()),
-                    )])
+                    .files(vec![(key.to_string(), hf_hub::repository::AddSource::bytes(bytes.to_vec()))])
                     .send()
                     .await
                     .map_err(|e| anyhow::anyhow!("upload to Hugging Face failed: {e}"))?;
@@ -116,15 +110,8 @@ impl Remote {
         match &self.backend {
             Backend::Dir(root) => Ok(root.join(key).is_file()),
             Backend::Hf(bucket) => {
-                let entries = bucket
-                    .get_paths_info()
-                    .paths(vec![key.to_string()])
-                    .send()
-                    .await
-                    .map_err(|e| anyhow::anyhow!("cannot query Hugging Face bucket: {e}"))?;
-                Ok(entries
-                    .iter()
-                    .any(|e| matches!(e, hf_hub::buckets::BucketTreeEntry::File { path, .. } if path == key)))
+                let entries = bucket.get_paths_info().paths(vec![key.to_string()]).send().await.map_err(|e| anyhow::anyhow!("cannot query Hugging Face bucket: {e}"))?;
+                Ok(entries.iter().any(|e| matches!(e, hf_hub::buckets::BucketTreeEntry::File { path, .. } if path == key)))
             }
         }
     }
@@ -135,15 +122,9 @@ impl Remote {
             bail!("injected fault: download failed");
         }
         let mut bytes = match &self.backend {
-            Backend::Dir(root) => std::fs::read(root.join(key))
-                .with_context(|| format!("remote object {key} not found"))?,
+            Backend::Dir(root) => std::fs::read(root.join(key)).with_context(|| format!("remote object {key} not found"))?,
             Backend::Hf(bucket) => {
-                let (_, mut stream) = bucket
-                    .download_file_stream()
-                    .remote_path(key.to_string())
-                    .send()
-                    .await
-                    .map_err(|e| anyhow::anyhow!("download of {key} failed: {e}"))?;
+                let (_, mut stream) = bucket.download_file_stream().remote_path(key.to_string()).send().await.map_err(|e| anyhow::anyhow!("download of {key} failed: {e}"))?;
                 let mut out = Vec::new();
                 while let Some(chunk) = stream.next().await {
                     let chunk = chunk.map_err(|e| anyhow::anyhow!("download of {key} failed: {e}"))?;
@@ -170,18 +151,11 @@ impl Remote {
                 }
             }
             Backend::Hf(bucket) => {
-                let stream = bucket
-                    .list_tree()
-                    .prefix(prefix.to_string())
-                    .recursive(true)
-                    .send()
-                    .map_err(|e| anyhow::anyhow!("cannot list Hugging Face bucket: {e}"))?;
+                let stream = bucket.list_tree().prefix(prefix.to_string()).recursive(true).send().map_err(|e| anyhow::anyhow!("cannot list Hugging Face bucket: {e}"))?;
                 let mut stream = std::pin::pin!(stream);
                 while let Some(entry) = stream.next().await {
                     match entry {
-                        Ok(hf_hub::buckets::BucketTreeEntry::File { path, size, .. }) => {
-                            out.push(Entry { key: path, size })
-                        }
+                        Ok(hf_hub::buckets::BucketTreeEntry::File { path, size, .. }) => out.push(Entry { key: path, size }),
                         Ok(_) => {}
                         Err(hf_hub::HFError::BucketNotFound { .. }) => {
                             bail!("bucket not found — create it with `hippo remote set`")
@@ -215,10 +189,7 @@ fn walk(root: &std::path::Path, dir: &std::path::Path, out: &mut Vec<Entry>) -> 
             walk(root, &p, out)?;
         } else {
             let key = p.strip_prefix(root)?.to_string_lossy().replace('\\', "/");
-            out.push(Entry {
-                key,
-                size: e.metadata()?.len(),
-            });
+            out.push(Entry { key, size: e.metadata()?.len() });
         }
     }
     Ok(())

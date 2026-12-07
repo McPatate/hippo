@@ -93,9 +93,7 @@ pub fn snapshot(vault: &Path) -> Option<Snapshot> {
         Some((k, what, at))
     });
     let git_dir = vault.join(".git");
-    let head = std::fs::read_to_string(git_dir.join("HEAD"))
-        .ok()
-        .and_then(|h| read_ref(&git_dir, h.trim().strip_prefix("ref: ")?));
+    let head = std::fs::read_to_string(git_dir.join("HEAD")).ok().and_then(|h| read_ref(&git_dir, h.trim().strip_prefix("ref: ")?));
     let backup = if git_dir.join("MERGE_HEAD").exists() {
         Backup::Conflict
     } else if cfg.remote.is_none() {
@@ -176,17 +174,7 @@ pub enum Mood {
     Sleepy,
 }
 
-pub const MOODS: [Mood; 9] = [
-    Mood::Idle,
-    Mood::Blink,
-    Mood::Ears,
-    Mood::Chomp,
-    Mood::SniffLeft,
-    Mood::SniffRight,
-    Mood::Happy,
-    Mood::Worried,
-    Mood::Sleepy,
-];
+pub const MOODS: [Mood; 9] = [Mood::Idle, Mood::Blink, Mood::Ears, Mood::Chomp, Mood::SniffLeft, Mood::SniffRight, Mood::Happy, Mood::Worried, Mood::Sleepy];
 
 pub fn pixels(mood: Mood, water: bool) -> [String; 6] {
     let mut f: [String; 6] = BASE.map(str::to_string);
@@ -283,9 +271,27 @@ pub fn mood(s: &Snapshot, now: DateTime<Utc>) -> Mood {
     if let Some((kind, _, at)) = &s.last {
         if (now - *at).num_seconds() < ACTIVE_SECS {
             return match kind {
-                Kind::Write => if tick { Mood::Chomp } else { Mood::Idle },
-                Kind::Read => if tick { Mood::SniffLeft } else { Mood::SniffRight },
-                Kind::Forget => if tick { Mood::Ears } else { Mood::Blink },
+                Kind::Write => {
+                    if tick {
+                        Mood::Chomp
+                    } else {
+                        Mood::Idle
+                    }
+                }
+                Kind::Read => {
+                    if tick {
+                        Mood::SniffLeft
+                    } else {
+                        Mood::SniffRight
+                    }
+                }
+                Kind::Forget => {
+                    if tick {
+                        Mood::Ears
+                    } else {
+                        Mood::Blink
+                    }
+                }
                 Kind::Other => Mood::Idle,
             };
         }
@@ -315,11 +321,9 @@ pub fn buddy(s: &Snapshot, color: bool, now: DateTime<Utc>) -> String {
     let name = s.name.clone().unwrap_or_else(|| "hippo".into());
     let first = match (&s.last, m) {
         (_, Mood::Sleepy) => format!("{} {}", paint(color, "35", &name), paint(color, "2", "is napping · z z")),
-        (Some((_, what, at)), _) => format!(
-            "{} {}",
-            paint(color, if busy { "1;35" } else { "35" }, &format!("{name} {what}")),
-            paint(color, "2", &format!("· {}", crate::util::ago(*at)))
-        ),
+        (Some((_, what, at)), _) => {
+            format!("{} {}", paint(color, if busy { "1;35" } else { "35" }, &format!("{name} {what}")), paint(color, "2", &format!("· {}", crate::util::ago(*at))))
+        }
         (None, _) => paint(color, "35", &format!("{name} is ready")),
     };
     let third = paint(color, "2", &format!("{} memories{}", s.count, s.remote.as_ref().map(|r| format!(" · {r}")).unwrap_or_default()));

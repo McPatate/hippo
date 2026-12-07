@@ -55,25 +55,15 @@ impl Index {
                 }
                 let name = p.file_stem().unwrap().to_string_lossy().to_string();
                 let meta = std::fs::metadata(&p)?;
-                let mtime = meta
-                    .modified()?
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .map(|d| d.as_nanos() as i64)
-                    .unwrap_or(0);
+                let mtime = meta.modified()?.duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as i64).unwrap_or(0);
                 let size = meta.len() as i64;
                 if known.remove(&name) == Some((mtime, size)) {
                     continue;
                 }
                 let m = Memory::parse(&name, &std::fs::read_to_string(&p).unwrap_or_default());
                 tx.execute("DELETE FROM docs WHERE name = ?1", params![name])?;
-                tx.execute(
-                    "INSERT INTO docs(name, description, tags, body) VALUES (?1, ?2, ?3, ?4)",
-                    params![name, m.description, m.tags.join(" "), m.body],
-                )?;
-                tx.execute(
-                    "INSERT OR REPLACE INTO files(name, mtime, size) VALUES (?1, ?2, ?3)",
-                    params![name, mtime, size],
-                )?;
+                tx.execute("INSERT INTO docs(name, description, tags, body) VALUES (?1, ?2, ?3, ?4)", params![name, m.description, m.tags.join(" "), m.body])?;
+                tx.execute("INSERT OR REPLACE INTO files(name, mtime, size) VALUES (?1, ?2, ?3)", params![name, mtime, size])?;
                 changed += 1;
             }
         }
@@ -104,15 +94,8 @@ impl Index {
                  FROM docs WHERE docs MATCH ?1
                  ORDER BY bm25(docs, 10.0, 5.0, 3.0, 1.0) LIMIT ?2",
             )?;
-            let hits: Vec<Hit> = stmt
-                .query_map(params![q, limit as i64], |r| {
-                    Ok(Hit {
-                        name: r.get(0)?,
-                        description: r.get(1)?,
-                        snippet: r.get(2)?,
-                    })
-                })?
-                .collect::<Result<_, _>>()?;
+            let hits: Vec<Hit> =
+                stmt.query_map(params![q, limit as i64], |r| Ok(Hit { name: r.get(0)?, description: r.get(1)?, snippet: r.get(2)? }))?.collect::<Result<_, _>>()?;
             if !hits.is_empty() {
                 return Ok(hits);
             }

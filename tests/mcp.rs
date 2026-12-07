@@ -26,20 +26,9 @@ impl Client {
             .stdout(Stdio::piped())
             .spawn()
             .unwrap();
-        let (stdin, stdout) = (
-            child.stdin.take().unwrap(),
-            BufReader::new(child.stdout.take().unwrap()),
-        );
-        let mut c = Client {
-            child,
-            stdin,
-            stdout,
-        };
-        let caps = if dialogs {
-            json!({"elicitation": {"form": {}}})
-        } else {
-            json!({})
-        };
+        let (stdin, stdout) = (child.stdin.take().unwrap(), BufReader::new(child.stdout.take().unwrap()));
+        let mut c = Client { child, stdin, stdout };
+        let caps = if dialogs { json!({"elicitation": {"form": {}}}) } else { json!({}) };
         c.send(json!({"jsonrpc": "2.0", "id": 0, "method": "initialize",
             "params": {"protocolVersion": "2025-11-25", "capabilities": caps, "clientInfo": {"name": "test", "version": "0"}}}));
         c.read();
@@ -64,14 +53,7 @@ impl Client {
                 shown = m["params"]["message"].as_str().map(String::from);
                 self.send(json!({"jsonrpc": "2.0", "id": m["id"], "result": {"action": action, "content": {}}}));
             } else if m["id"] == 1 {
-                return (
-                    shown,
-                    m["result"]["content"][0]["text"]
-                        .as_str()
-                        .unwrap_or_default()
-                        .to_string()
-                        + m["error"]["message"].as_str().unwrap_or_default(),
-                );
+                return (shown, m["result"]["content"][0]["text"].as_str().unwrap_or_default().to_string() + m["error"]["message"].as_str().unwrap_or_default());
             }
         }
     }
@@ -87,17 +69,8 @@ fn setup() -> (tempfile::TempDir, Vault) {
     let tmp = tempfile::tempdir().unwrap();
     let key = Key::generate(&tmp.path().join("key.txt")).unwrap();
     let v = Vault::init(&tmp.path().join("v"), &key).unwrap();
-    for (n, b) in [
-        ("pr-style", "Conventional commits."),
-        ("atomic-prs", "One intent per PR."),
-    ] {
-        v.remember(&Memory {
-            name: n.into(),
-            kind: "feedback".into(),
-            body: b.into(),
-            ..Default::default()
-        })
-        .unwrap();
+    for (n, b) in [("pr-style", "Conventional commits."), ("atomic-prs", "One intent per PR.")] {
+        v.remember(&Memory { name: n.into(), kind: "feedback".into(), body: b.into(), ..Default::default() }).unwrap();
     }
     (tmp, v)
 }
@@ -114,7 +87,10 @@ fn proposed_changes_apply_only_when_the_user_says_yes() {
     let mut c = Client::start(&v, tmp.path(), true);
     let (shown, out) = c.call("propose_changes", merge(), "decline");
     let shown = shown.expect("hippo shows a dialog");
-    assert_eq!(shown, "🦛 Apply 1 change to your memory?\n1 edit: pr-style (+1 −1 lines) · 1 deletion (kept in history): atomic-prs (now in pr-style)\nTo see more first: decline and ask.");
+    assert_eq!(
+        shown,
+        "🦛 Apply 1 change to your memory?\n1 edit: pr-style (+1 −1 lines) · 1 deletion (kept in history): atomic-prs (now in pr-style)\nTo see more first: decline and ask."
+    );
     assert!(out.contains("nothing was applied"), "{out}");
     assert!(v.read_memory("atomic-prs").is_ok() && v.pending_changes().unwrap().is_empty());
 
@@ -137,22 +113,10 @@ fn without_dialogs_changes_wait_for_hippo_review() {
 #[test]
 fn pending_changes_are_decided_in_one_dialog() {
     let (tmp, v) = setup();
-    v.remember_by(
-        &Memory {
-            name: "concise".into(),
-            kind: "feedback".into(),
-            body: "Be brief.".into(),
-            ..Default::default()
-        },
-        Some("claude-code"),
-    )
-    .unwrap();
+    v.remember_by(&Memory { name: "concise".into(), kind: "feedback".into(), body: "Be brief.".into(), ..Default::default() }, Some("claude-code")).unwrap();
     let mut c = Client::start(&v, tmp.path(), true);
     let (_, list) = c.call("pending_changes", json!({}), "accept");
-    assert!(
-        list.contains("new concise") && list.contains("handle `concise`"),
-        "{list}"
-    );
+    assert!(list.contains("new concise") && list.contains("handle `concise`"), "{list}");
     let (shown, out) = c.call("decide_changes", json!({"approve": ["concise"]}), "accept");
     assert_eq!(shown.unwrap(), "🦛 Decide these changes to your memory?\nApply 1: 1 new: concise (1 line, seen everywhere)\nTo see more first: decline and ask.");
     assert!(out.contains("1 applied"), "{out}");
@@ -230,7 +194,11 @@ fn sessions_without_initialize_are_logged_once() {
     let log = std::fs::read_to_string(v.root.join(".hippo/log.jsonl")).unwrap();
     let sessions: Vec<&str> = log.lines().filter(|l| l.contains("\"action\":\"session\"")).collect();
     assert_eq!(sessions.len(), 1, "{log}");
-    assert!(sessions[0].contains("\"client\":\"claude-code\"") && sessions[0].contains("\"protocol\":\"2026-07-28\"") && sessions[0].contains("\"dialogs\":true"), "{}", sessions[0]);
+    assert!(
+        sessions[0].contains("\"client\":\"claude-code\"") && sessions[0].contains("\"protocol\":\"2026-07-28\"") && sessions[0].contains("\"dialogs\":true"),
+        "{}",
+        sessions[0]
+    );
 }
 
 #[test]

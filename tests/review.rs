@@ -149,7 +149,6 @@ fn claude_auto_memory_is_collected_once_per_change() {
     assert!(v.read_memory("tone").unwrap().body.contains("no emojis"));
     assert!(v.read_memory("gone").is_err());
 
-
     // Claude's folder follows: the edit is written back, the deleted one removed with its index line.
     std::fs::write(dir.join("MEMORY.md"), "- [Tone](tone.md) — tone\n- [Gone](gone.md) — old\n").unwrap();
     let from = t.path().join("claude");

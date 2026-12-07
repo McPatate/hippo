@@ -42,12 +42,7 @@ struct TokenResponse {
 
 impl From<TokenResponse> for StoredToken {
     fn from(t: TokenResponse) -> Self {
-        Self {
-            access_token: t.access_token,
-            refresh_token: t.refresh_token,
-            expires_at: t.expires_in.map(|s| crate::util::now() + chrono::Duration::seconds(s)),
-            scope: t.scope,
-        }
+        Self { access_token: t.access_token, refresh_token: t.refresh_token, expires_at: t.expires_in.map(|s| crate::util::now() + chrono::Duration::seconds(s)), scope: t.scope }
     }
 }
 
@@ -94,12 +89,10 @@ pub fn logout() -> Result<bool> {
 /// HF client using the best available token (see module docs).
 pub fn hf_client() -> Result<hf_hub::HFClient> {
     if std::env::var_os("HF_TOKEN").is_none()
-        && let Some(t) = load_token() {
-            return hf_hub::HFClient::builder()
-                .token(t.access_token)
-                .build()
-                .context("cannot create Hugging Face client");
-        }
+        && let Some(t) = load_token()
+    {
+        return hf_hub::HFClient::builder().token(t.access_token).build().context("cannot create Hugging Face client");
+    }
     hf_hub::HFClient::new().context("cannot create Hugging Face client")
 }
 
@@ -153,9 +146,7 @@ pub async fn login_browser(say: impl Fn(&str)) -> Result<StoredToken> {
     }
     say(&format!("If it didn't open, visit:\n  {url}"));
 
-    let code = tokio::time::timeout(Duration::from_secs(300), wait_for_code(&listener, &state))
-        .await
-        .context("timed out waiting for the browser sign-in (5 min)")??;
+    let code = tokio::time::timeout(Duration::from_secs(300), wait_for_code(&listener, &state)).await.context("timed out waiting for the browser sign-in (5 min)")??;
 
     let resp = reqwest::Client::new()
         .post(format!("{HF}/oauth/token"))
@@ -234,31 +225,19 @@ struct DeviceResponse {
 pub async fn login_device(say: impl Fn(&str)) -> Result<StoredToken> {
     let client_id = client_id().context("no OAuth client id configured (set HIPPO_HF_CLIENT_ID)")?;
     let http = reqwest::Client::new();
-    let resp = http
-        .post(format!("{HF}/oauth/device"))
-        .form(&[("client_id", client_id.as_str()), ("scope", scopes().as_str())])
-        .send()
-        .await?;
+    let resp = http.post(format!("{HF}/oauth/device")).form(&[("client_id", client_id.as_str()), ("scope", scopes().as_str())]).send().await?;
     if !resp.status().is_success() {
         bail!("device sign-in failed: {} {}", resp.status(), resp.text().await.unwrap_or_default());
     }
     let d: DeviceResponse = resp.json().await?;
-    say(&format!(
-        "On any device, open {}\nand enter the code: {}",
-        d.verification_uri_complete.as_deref().unwrap_or(&d.verification_uri),
-        d.user_code
-    ));
+    say(&format!("On any device, open {}\nand enter the code: {}", d.verification_uri_complete.as_deref().unwrap_or(&d.verification_uri), d.user_code));
     let mut interval = d.interval.unwrap_or(5);
     let deadline = std::time::Instant::now() + Duration::from_secs(d.expires_in);
     while std::time::Instant::now() < deadline {
         tokio::time::sleep(Duration::from_secs(interval)).await;
         let r = http
             .post(format!("{HF}/oauth/token"))
-            .form(&[
-                ("grant_type", "urn:ietf:params:oauth:grant-type:device_code"),
-                ("device_code", d.device_code.as_str()),
-                ("client_id", client_id.as_str()),
-            ])
+            .form(&[("grant_type", "urn:ietf:params:oauth:grant-type:device_code"), ("device_code", d.device_code.as_str()), ("client_id", client_id.as_str())])
             .send()
             .await?;
         if r.status().is_success() {

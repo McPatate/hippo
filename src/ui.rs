@@ -12,11 +12,21 @@ pub fn color() -> bool {
 fn paint(code: &str, s: &str, on: bool) -> String {
     if on { format!("\x1b[{code}m{s}\x1b[0m") } else { s.to_string() }
 }
-pub fn green(s: &str) -> String { paint("32", s, color()) }
-pub fn yellow(s: &str) -> String { paint("33", s, color()) }
-pub fn red(s: &str) -> String { paint("31", s, color()) }
-pub fn dim(s: &str) -> String { paint("2", s, color()) }
-pub fn bold(s: &str) -> String { paint("1", s, color()) }
+pub fn green(s: &str) -> String {
+    paint("32", s, color())
+}
+pub fn yellow(s: &str) -> String {
+    paint("33", s, color())
+}
+pub fn red(s: &str) -> String {
+    paint("31", s, color())
+}
+pub fn dim(s: &str) -> String {
+    paint("2", s, color())
+}
+pub fn bold(s: &str) -> String {
+    paint("1", s, color())
+}
 
 /// The three states, at a glance.
 pub fn status_text(vault: &Vault, s: &Status, colored: bool) -> String {
@@ -28,8 +38,12 @@ pub fn status_text(vault: &Vault, s: &Status, colored: bool) -> String {
         (0, 0) => c("32", "● local     all changes saved and backed up"),
         (d, u) => {
             let mut parts = vec![];
-            if d > 0 { parts.push(format!("{d} unsaved file change(s)")); }
-            if u > 0 { parts.push(format!("{u} saved change(s) not yet backed up")); }
+            if d > 0 {
+                parts.push(format!("{d} unsaved file change(s)"));
+            }
+            if u > 0 {
+                parts.push(format!("{u} saved change(s) not yet backed up"));
+            }
             c("33", &format!("● local     {}", parts.join(", ")))
         }
     };
@@ -40,7 +54,9 @@ pub fn status_text(vault: &Vault, s: &Status, colored: bool) -> String {
     match (&s.remote, st.uploaded_at) {
         (None, _) => out.push_str(&format!("  {}\n", c("31", "● backup    not configured — nothing leaves this machine  → `hippo remote set`"))),
         (Some(_), None) => out.push_str(&format!("  {}\n", c("33", "● uploaded  never"))),
-        (Some(_), Some(t)) => out.push_str(&format!("  {}\n", c(if st.uploaded_seq == st.verified_seq { "32" } else { "33" }, &format!("● uploaded  #{} · {}", st.uploaded_seq, ago(t))))),
+        (Some(_), Some(t)) => {
+            out.push_str(&format!("  {}\n", c(if st.uploaded_seq == st.verified_seq { "32" } else { "33" }, &format!("● uploaded  #{} · {}", st.uploaded_seq, ago(t)))))
+        }
     }
     if s.remote.is_some() {
         match st.verified_at {

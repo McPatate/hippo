@@ -42,13 +42,7 @@ impl Vault {
                 root.display()
             );
         }
-        let config = VaultConfig {
-            format: FORMAT_VERSION,
-            vault_id: random_hex(8),
-            device_id: random_hex(6),
-            recipient: key.recipient(),
-            remote: None,
-        };
+        let config = VaultConfig { format: FORMAT_VERSION, vault_id: random_hex(8), device_id: random_hex(6), recipient: key.recipient(), remote: None };
         Self::create_layout(root, config, true)
     }
 
@@ -66,11 +60,7 @@ impl Vault {
             atomic_write(&root.join("media").join(".keep"), b"")?;
         }
         config.save(root)?;
-        let v = Self {
-            root: root.to_path_buf(),
-            config,
-            git,
-        };
+        let v = Self { root: root.to_path_buf(), config, git };
         if fresh {
             v.git.commit_all("hippo: create vault")?;
         }
@@ -80,17 +70,10 @@ impl Vault {
     pub fn open(root: &Path) -> Result<Self> {
         let config = VaultConfig::load(root)?;
         if config.format > FORMAT_VERSION {
-            bail!(
-                "this vault uses format v{} but this hippo only understands v{FORMAT_VERSION}\n  → Upgrade hippo",
-                config.format
-            );
+            bail!("this vault uses format v{} but this hippo only understands v{FORMAT_VERSION}\n  → Upgrade hippo", config.format);
         }
         let git = Git::new(root, &config.device_id);
-        Ok(Self {
-            root: root.to_path_buf(),
-            config,
-            git,
-        })
+        Ok(Self { root: root.to_path_buf(), config, git })
     }
 
     pub fn meta_dir(&self) -> PathBuf {
@@ -103,11 +86,7 @@ impl Vault {
 
     /// Exclusive lock on the working tree. Blocks until available.
     pub fn lock(&self) -> Result<VaultLock> {
-        let f = OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .open(self.meta_dir().join("vault.lock"))?;
+        let f = OpenOptions::new().create(true).truncate(false).write(true).open(self.meta_dir().join("vault.lock"))?;
         f.lock().context("cannot lock the vault")?;
         Ok(VaultLock(f))
     }
@@ -193,11 +172,7 @@ impl Vault {
                 unresolved.join(", ")
             );
         }
-        let msg = if self.git.merge_in_progress() {
-            format!("{message} (resolve device merge)")
-        } else {
-            message.to_string()
-        };
+        let msg = if self.git.merge_in_progress() { format!("{message} (resolve device merge)") } else { message.to_string() };
         let commit = self.git.commit_all(&crate::safety::with_agent_trailer(&msg))?;
         if let Some(c) = &commit {
             crate::log::record(&self.root, "commit", serde_json::json!({"message": msg, "commit": &c[..12]}));
@@ -348,7 +323,5 @@ impl Vault {
 }
 
 pub fn has_conflict_markers(text: &str) -> bool {
-    text.lines().any(|l| {
-        l.starts_with("<<<<<<< ") || l.starts_with(">>>>>>> ") || l == "=======" || l.starts_with("||||||| ")
-    })
+    text.lines().any(|l| l.starts_with("<<<<<<< ") || l.starts_with(">>>>>>> ") || l == "=======" || l.starts_with("||||||| "))
 }

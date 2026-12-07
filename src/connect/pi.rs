@@ -51,9 +51,7 @@ fn save_mcp(value: &Value) -> Result<()> {
 
 fn is_ours(value: &Value) -> bool {
     value["args"].as_array().is_some_and(|a| a.len() == 1 && a[0] == "mcp")
-        && value["command"].as_str().is_some_and(|c| {
-            c == super::exe() || std::path::Path::new(c).file_stem().is_some_and(|n| n == "hippo")
-        })
+        && value["command"].as_str().is_some_and(|c| c == super::exe() || std::path::Path::new(c).file_stem().is_some_and(|n| n == "hippo"))
 }
 
 pub fn mcp_connected() -> bool {
