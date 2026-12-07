@@ -175,6 +175,18 @@ fn changes_in_other_projects_are_approved_by_count_only() {
 }
 
 #[test]
+fn search_says_where_hidden_matches_live() {
+    let (tmp, v) = setup();
+    let mut m = Memory { name: "funes-notes".into(), kind: "project".into(), description: "funes compared".into(), body: "Secret plan.".into(), ..Default::default() };
+    m.extra.insert("visibility".into(), "project:other".into());
+    v.remember(&m).unwrap();
+    let mut c = Client::start(&v, tmp.path(), false);
+    let (_, out) = c.call("search_memories", json!({"query": "funes"}), "accept");
+    assert!(out.contains("no matches") && out.contains("not visible from this one: other 1."), "{out}");
+    assert!(!out.contains("funes-notes") && !out.contains("Secret plan"), "{out}");
+}
+
+#[test]
 fn project_writes_say_where_they_are_seen_and_refuse_unknown_projects() {
     let (tmp, v) = setup();
     let mut c = Client::start(&v, tmp.path(), false);

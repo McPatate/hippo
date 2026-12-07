@@ -657,13 +657,9 @@ impl HippoServer {
         let mut idx = Index::open(&vault.root).map_err(err)?;
         idx.refresh(&vault.memories_dir()).map_err(err)?;
         let limit = a.limit.unwrap_or(10);
-        let hits: Vec<_> = idx
-            .search(&a.query, limit * 4)
-            .map_err(err)?
-            .into_iter()
-            .filter(|h| vault.read_memory(&h.name).is_ok_and(|m| self.visible(&m)))
-            .take(limit)
-            .collect();
+        let found = idx.search(&a.query, limit * 4).map_err(err)?;
+        let elsewhere = self.scope.read().unwrap().elsewhere(found.iter().filter_map(|h| vault.read_memory(&h.name).ok()));
+        let hits: Vec<_> = found.into_iter().filter(|h| vault.read_memory(&h.name).is_ok_and(|m| self.visible(&m))).take(limit).collect();
         let names: Vec<&str> = hits.iter().take(3).map(|h| h.name.as_str()).collect();
         let snippets = crate::config::GlobalConfig::load().is_ok_and(|g| g.search_snippets);
         self.log(
@@ -692,6 +688,10 @@ impl HippoServer {
             })
             .collect::<Vec<_>>()
             .join("\n");
+        let body = match elsewhere {
+            Some(e) => format!("{body}\nMore matches in other projects, not visible from this one: {e}. Tell the user if they could matter.").trim_start().to_string(),
+            None => body,
+        };
         self.reply(&vault, receipt, body)
     }
 

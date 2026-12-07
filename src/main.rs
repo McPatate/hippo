@@ -1205,15 +1205,15 @@ async fn run(cli: &Cli, out: &Out) -> Result<()> {
             let v = open_vault(cli)?;
             let mut idx = Index::open(&v.root)?;
             idx.refresh(&v.memories_dir())?;
-            let hits: Vec<_> = idx
-                .search(&query.join(" "), *limit * 4)?
-                .into_iter()
-                .filter(|h| v.read_memory(&h.name).is_ok_and(|m| out.sees(&v, &m)))
-                .take(*limit)
-                .collect();
+            let found = idx.search(&query.join(" "), *limit * 4)?;
+            let elsewhere = match out.sees_all() {
+                true => None,
+                false => hippo::project::Scope::here(&v, &std::env::current_dir().unwrap_or_default()).elsewhere(found.iter().filter_map(|h| v.read_memory(&h.name).ok())),
+            };
+            let hits: Vec<_> = found.into_iter().filter(|h| v.read_memory(&h.name).is_ok_and(|m| out.sees(&v, &m))).take(*limit).collect();
             out.done(
                 // Privacy mode: no snippets for agents unless enabled.
-                json!({"hits": hits.iter().map(|h| {
+                json!({"elsewhere": elsewhere, "hits": hits.iter().map(|h| {
                     let snip = !out.sees_all() && !GlobalConfig::load().is_ok_and(|g| g.search_snippets);
                     json!({"name": h.name, "description": h.description, "snippet": if snip { None } else { Some(&h.snippet) }})
                 }).collect::<Vec<_>>()}),
