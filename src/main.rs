@@ -804,6 +804,9 @@ async fn run(cli: &Cli, out: &Out) -> Result<()> {
             let idx = hippo::context::index(&v.list().unwrap_or_default(), &scope, hippo::context::BUDGET);
             let names: Vec<&str> = idx.lines().filter_map(|l| l.strip_prefix("- ")).filter(|l| !l.starts_with('…')).filter_map(|l| l.split(' ').next()).collect();
             let total: usize = idx.split_whitespace().nth(2).and_then(|n| n.parse().ok()).unwrap_or(0);
+            if let Some(session) = hook["session_id"].as_str().filter(|s| !s.is_empty()) {
+                hippo::trigger::Seen::load(&v, session).indexed(&names);
+            }
             let pending = if idx.is_empty() { 0 } else { v.pending_count().unwrap_or(0) };
             let mut d = json!({
                 "count": names.len(), "cut": total.saturating_sub(names.len()), "shared": "descriptions",

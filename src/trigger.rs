@@ -141,6 +141,11 @@ impl Seen {
         self.write(pushed.chain(push.pointers.iter().map(|m| format!("?{}", m.name))).collect());
     }
 
+    /// The session's index described these: pointing at them would say it twice.
+    pub fn indexed(&mut self, names: &[&str]) {
+        self.write(names.iter().map(|n| format!("?{n}")).collect());
+    }
+
     pub fn recalled(&mut self, name: &str) {
         self.write(vec![name.to_string()]);
     }

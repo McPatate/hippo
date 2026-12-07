@@ -189,4 +189,11 @@ fn a_matching_tool_call_gets_the_memory_once_per_session() {
     let log = std::fs::read_to_string(v.root.join(".hippo/log.jsonl")).unwrap();
     assert_eq!(log.lines().filter(|l| l.contains("\"pushed\":")).count(), 4, "{log}");
     assert!(log.contains(r#""action":"recall","name":"laptop-access","shared":"full text","pushed":"pop-os""#), "{log}");
+
+    // A prompt points at a memory the session's index didn't describe, and only then.
+    v.remember(&mem("release-checklist", "cargo publish")).unwrap();
+    let ask = |session: &str| serde_json::json!({"cwd": tmp.path(), "session_id": session, "prompt": "where is the release checklist?"});
+    assert!(run(&["match"], ask("dddddddd-4")).contains("- release-checklist [reference]"));
+    assert!(run(&["context"], serde_json::json!({"cwd": tmp.path(), "session_id": "eeeeeeee-5", "source": "startup"})).contains("- release-checklist "));
+    assert_eq!(run(&["match"], ask("eeeeeeee-5")), "");
 }
