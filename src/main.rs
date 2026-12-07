@@ -1875,7 +1875,7 @@ async fn run(cli: &Cli, out: &Out) -> Result<()> {
         Cmd::Update => {
             let exe = std::env::current_exe()?.canonicalize()?;
             let dir = exe.parent().context("cannot locate the hippo binary")?;
-            let fetch = "curl -fsSL https://huggingface.co/buckets/mcpotato/hippo-releases/resolve/install.sh | sh";
+            let fetch = "curl -fsSL https://github.com/McPatate/hippo/releases/latest/download/install.sh | sh";
             let ok = std::process::Command::new("sh")
                 .args(["-c", fetch])
                 .env("HIPPO_INSTALL_DIR", dir)

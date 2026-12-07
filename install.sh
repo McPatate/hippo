@@ -1,8 +1,8 @@
 #!/bin/sh
 # Install or update hippo:
-#   curl -fsSL hf.co/buckets/mcpotato/hippo-releases/resolve/install.sh | sh
+#   curl -fsSL https://github.com/McPatate/hippo/releases/latest/download/install.sh | sh
 set -eu
-URL=https://huggingface.co/buckets/mcpotato/hippo-releases/resolve
+URL=https://github.com/McPatate/hippo/releases/latest/download
 DIR=${HIPPO_INSTALL_DIR:-$HOME/.local/bin}
 
 case "$(uname -s)-$(uname -m)" in
@@ -12,13 +12,12 @@ case "$(uname -s)-$(uname -m)" in
   Linux-aarch64 | Linux-arm64) T=aarch64-unknown-linux-gnu ;;
   *) echo "hippo: no prebuilt binary for $(uname -sm); use: cargo install --git https://github.com/McPatate/hippo" >&2; exit 1 ;;
 esac
-V=$(curl -fsSL "$URL/latest.txt")
 A=hippo-$T.tar.gz
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 
-curl -fsSL -o "$TMP/$A" "$URL/$V/$A"
-curl -fsSL -o "$TMP/$A.sha256" "$URL/$V/$A.sha256"
+curl -fsSL -o "$TMP/$A" "$URL/$A"
+curl -fsSL -o "$TMP/$A.sha256" "$URL/$A.sha256"
 (cd "$TMP" && shasum -a 256 -c "$A.sha256" >/dev/null) || { echo "hippo: checksum mismatch, aborting" >&2; exit 1; }
 tar -xzf "$TMP/$A" -C "$TMP"
 mkdir -p "$DIR"
