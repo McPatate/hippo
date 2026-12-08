@@ -200,7 +200,7 @@ enum Cmd {
     },
     /// Update hippo to the latest release (prebuilt binary)
     Update,
-    /// Run the MCP server on stdio (Claude Code, pi, agy, ChatGPT desktop, Cursor…)
+    /// Run the MCP server on stdio (Claude Code, pi, agy, OpenCode, ChatGPT desktop, Cursor…)
     Mcp,
     /// Show backup storage usage (pruning: human-only, not implemented yet)
     Compact {
@@ -237,6 +237,12 @@ enum Harness {
         /// Plain one-line status, without the pixel hippo buddy
         #[arg(long)]
         no_pixel: bool,
+    },
+    /// OpenCode (a `hippo` plugin: MCP + instructions + session context and triggered memories + status line; skill)
+    Opencode {
+        /// Don't add hippo to the TUI's footer
+        #[arg(long)]
+        no_statusline: bool,
     },
 }
 
@@ -803,8 +809,28 @@ async fn cmd_init(
             agy_connected = true;
         }
     }
-    let any_connected =
-        connected.is_some() || hippo::connect::mcp_connected() || pi_connected || agy_connected;
+    let mut opencode_connected = hippo::connect::opencode::connected();
+    if hippo::connect::opencode::available() {
+        if opencode_connected {
+            out.say(format!("  {} opencode already connected", green("✓")));
+        } else if (interactive || yes)
+            && ask("Connect opencode? (memory tools, instructions, session context, status line)")?
+        {
+            let r = hippo::connect::opencode::connect(true)?;
+            out.say(format!(
+                "  {} opencode connected: plugin {} · skill {}",
+                green("✓"),
+                r.session_start,
+                r.skill
+            ));
+            opencode_connected = true;
+        }
+    }
+    let any_connected = connected.is_some()
+        || hippo::connect::mcp_connected()
+        || pi_connected
+        || agy_connected
+        || opencode_connected;
     let mut imported = None;
     let from = hippo::import::default_claude_dir();
     if from.is_dir() {
@@ -834,7 +860,7 @@ async fn cmd_init(
         json!({
             "vault": path, "outcome": outcome, "key": kp, "key_created": key_created,
             "remote": vault.config.remote.as_ref().map(|r| r.display()), "first_backup": first_backup,
-            "claude": connected, "pi": pi_connected, "agy": agy_connected,
+            "claude": connected, "pi": pi_connected, "agy": agy_connected, "opencode": opencode_connected,
             "imported": imported.as_ref().map(|r| json!({"new": r.new, "updated": r.updated})),
         }),
         || {
@@ -842,7 +868,7 @@ async fn cmd_init(
             let next = if any_connected {
                 "Restart the connected agent to load hippo, then ask it to remember something."
             } else {
-                "Connect an agent: `hippo connect claude`, `hippo connect pi` or `hippo connect agy`"
+                "Connect an agent: `hippo connect claude`, `pi`, `agy` or `opencode`"
             };
             // Fresh keys get the full warning above; otherwise a short nudge, every time.
             let nudge = if key_created { String::new() } else { format!("  🔑 {}\n", yellow(&format!("Don't forget to safekeep your key: {} (`hippo key`)", pretty_path(&kp)))) };
@@ -1175,12 +1201,13 @@ async fn run(cli: &Cli, out: &Out) -> Result<()> {
                 ("claude", hippo::connect::claude_connected()),
                 ("pi", hippo::connect::pi::mcp_connected()),
                 ("agy", hippo::connect::agy::connected()),
+                ("opencode", hippo::connect::opencode::connected()),
             ];
             out.done(
                 json!({"harnesses": harnesses.iter().map(|(h, c)| json!({"harness": h, "connected": c})).collect::<Vec<_>>()}),
                 || {
                     let line = |(h, c): &(&str, bool)| {
-                        format!("{h:<8}{}", if *c { "connected" } else { "not connected" })
+                        format!("{h:<10}{}", if *c { "connected" } else { "not connected" })
                     };
                     harnesses.iter().map(line).collect::<Vec<_>>().join("\n")
                 },
@@ -1189,7 +1216,7 @@ async fn run(cli: &Cli, out: &Out) -> Result<()> {
         }
         Cmd::Connect { harness: None, .. } => {
             bail!(
-                "which harness?\n  → `hippo connect claude`, `pi` or `agy`; `hippo connect --list` shows their state"
+                "which harness?\n  → `hippo connect claude`, `pi`, `agy` or `opencode`; `hippo connect --list` shows their state"
             )
         }
         Cmd::Connect {
@@ -1254,6 +1281,21 @@ async fn run(cli: &Cli, out: &Out) -> Result<()> {
         } => {
             let r = hippo::connect::agy::disconnect()?;
             out.done(json!(r), || portable_disconnected("agy", &r));
+            Ok(())
+        }
+        Cmd::Connect {
+            harness: Some(Harness::Opencode { no_statusline }),
+            ..
+        } => {
+            let r = hippo::connect::opencode::connect(!*no_statusline)?;
+            out.done(json!(r), || portable_connected("opencode", &r));
+            Ok(())
+        }
+        Cmd::Disconnect {
+            harness: Harness::Opencode { .. },
+        } => {
+            let r = hippo::connect::opencode::disconnect()?;
+            out.done(json!(r), || portable_disconnected("opencode", &r));
             Ok(())
         }
         Cmd::Buddy { name, color } => {
