@@ -51,9 +51,15 @@ export default Plugin.define({
       })
       child.stdin?.end("{}")
     }
-    draw()
-    const timer = setInterval(draw, PIXEL ? 1_000 : 2_000)
-    timer.unref?.()
+    // The buddy's frame follows the clock's second: draw just after each one starts.
+    const period = PIXEL ? 1_000 : 2_000
+    let timer: ReturnType<typeof setTimeout>
+    const tick = () => {
+      draw()
+      timer = setTimeout(tick, period - (Date.now() % period) + 20)
+      timer.unref?.()
+    }
+    tick()
     const muted = context.theme.text.muted
     const row = (line: Span[]) => (
       <text fg={muted} wrapMode="none">
@@ -74,6 +80,6 @@ export default Plugin.define({
     } else {
       context.ui.slot({ append: "prompt.footer.status", render: () => row(lines()[0]) })
     }
-    return () => clearInterval(timer)
+    return () => clearTimeout(timer)
   },
 })
