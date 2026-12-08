@@ -7,7 +7,6 @@
 //! (`<vault>/.hippo/pushed/<session>`), and only once the user approved it.
 
 use crate::memory::Memory;
-use crate::project::Scope;
 use anyhow::{Result, bail};
 use regex::Regex;
 use serde_json::Value;
@@ -74,10 +73,10 @@ pub fn haystack(hook: &Value) -> String {
 }
 
 /// Approved memories visible in `scope`: what may be pushed.
-pub fn eligible<'a>(memories: &'a [Memory], scope: &Scope) -> Vec<&'a Memory> {
+pub fn eligible(memories: &[Memory]) -> Vec<&Memory> {
     memories
         .iter()
-        .filter(|m| !m.needs_review() && m.visible_in(scope))
+        .filter(|m| !m.needs_review() && m.readable())
         .collect()
 }
 
@@ -410,22 +409,17 @@ mod tests {
     }
 
     #[test]
-    fn drafts_and_other_projects_are_never_pushed() {
+    fn drafts_and_private_memories_are_never_pushed() {
         let mut draft = mem("draft", "d", Some("zebra"));
         draft.extra.insert("status".into(), "draft".into());
         let mut other = mem("other", "o", Some("zebra"));
         other
             .extra
             .insert("visibility".into(), "project:elsewhere".into());
-        let ms = [draft, other, mem("ok", "k", Some("zebra"))];
-        let scope = Scope {
-            dir: "/w".into(),
-            keys: vec!["here".into()],
-        };
-        let names: Vec<&str> = eligible(&ms, &scope)
-            .iter()
-            .map(|m| m.name.as_str())
-            .collect();
-        assert_eq!(names, ["ok"]);
+        let mut private = mem("private", "p", Some("zebra"));
+        private.extra.insert("visibility".into(), "private".into());
+        let ms = [draft, other, private, mem("ok", "k", Some("zebra"))];
+        let names: Vec<&str> = eligible(&ms).iter().map(|m| m.name.as_str()).collect();
+        assert_eq!(names, ["other", "ok"]);
     }
 }

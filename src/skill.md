@@ -39,10 +39,10 @@ Read everything before the first question: pending drafts and existing memories 
    - **duplicates and overlaps**, drafts included → merge into one memory
    - **memories mixing topics** → split
    - **names or descriptions that contradict the content, or are cryptic** → rename / rewrite
-   - **scope**: a memory belongs to the project it was learned in. Making one global needs a reason
-     (it is about who the user is or how they work everywhere, or it was useful in several
-     projects). Ask "make it global?", not "scope it to its project?". Rules learned in a work repo
-     are often ambiguous: ask about each one, never as a batch.
+   - **scope**: a memory belongs to the project it was learned in. That decides which sessions
+     list it, not who may read it: agents can search and recall every memory from any folder.
+     Make one global when it is about who the user is or how they work everywhere; a rule learned
+     in a work repo is often ambiguous, so ask.
    - **never read**: 0 reads in 30 days and no triggers, on a memory older than that → if it is
      about something specific an agent reaches for (a host, a path, a command, a tool), give it
      `triggers` (a `write` with `triggers`); if nothing would ever call for it, retire it

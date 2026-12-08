@@ -96,7 +96,7 @@ pub struct RememberArgs {
     #[serde(rename = "type")]
     pub kind: Option<String>,
     pub tags: Option<Vec<String>>,
-    /// `all` (default), `private` (never returned to agents), `project` (only in the project this session started in), or `project:<key>` (another project).
+    /// `all` (default), `private` (never returned to agents), `project` (it belongs to the project this session started in: listed in that project's sessions, readable from any), or `project:<key>` (another project).
     pub visibility: Option<String>,
     /// When to push this memory to agents without waiting for a `recall`: regexes (case-insensitive) matched against
     /// tool calls (commands, file paths, URLs, tool names) and the user's prompts, e.g. a hostname, a config path,
@@ -208,10 +208,6 @@ pub struct DecideArgs {
     /// Handles of the changes the user rejected (each memory goes back to its last approved version).
     #[serde(default)]
     pub reject: Vec<String>,
-    /// Also approve every change pending in other projects, which you can't see: the user confirms
-    /// them by count per project in the dialog. Only when the user asked for it.
-    #[serde(default)]
-    pub elsewhere: bool,
 }
 
 fn set_triggers(m: &mut Memory, triggers: Option<Vec<String>>) -> Result<(), McpError> {
@@ -390,12 +386,12 @@ impl HippoServer {
             .collect()
     }
 
-    /// In scope, and not on its way out (an agent asked to forget it).
+    /// Not private, and not on its way out (an agent asked to forget it).
     fn visible(&self, m: &Memory) -> bool {
-        m.status() != Some("forget") && m.visible_in(&self.scope.read().unwrap())
+        m.status() != Some("forget") && m.readable()
     }
 
-    /// A memory this agent may see, or "not found" (never reveals out-of-scope names).
+    /// A memory this agent may see, or "not found" (never reveals private names).
     fn read_visible(&self, vault: &Vault, name: &str) -> Result<Memory, McpError> {
         vault
             .read_memory(name)
@@ -583,15 +579,9 @@ impl HippoServer {
             ));
         }
         let existing = vault.read_memory(&a.name).ok();
-        if existing
-            .as_ref()
-            .is_some_and(|m| !m.visible_in(&self.scope.read().unwrap()))
-        {
+        if existing.as_ref().is_some_and(|m| !m.readable()) {
             return Err(McpError::invalid_params(
-                format!(
-                    "the name `{}` is taken outside this project; pick another",
-                    a.name
-                ),
+                format!("the name `{}` is taken; pick another", a.name),
                 None,
             ));
         }
@@ -656,7 +646,7 @@ impl HippoServer {
                     format!(" — {}", m.description)
                 };
                 let seen = match only.as_deref().and_then(|v| v.strip_prefix("project:")) {
-                    Some(k) => format!(" · only in project {k}"),
+                    Some(k) => format!(" · in project {k}"),
                     None if only.is_some() => " · private".into(),
                     None => String::new(),
                 };
@@ -727,7 +717,7 @@ impl HippoServer {
         let existing = vault.read_memory(&name).ok();
         if existing.as_ref().is_some_and(|m| !self.reviewable(m)) {
             return Err(McpError::invalid_params(
-                format!("the name `{name}` is taken outside this project; pick another topic"),
+                format!("the name `{name}` is taken; pick another topic"),
                 None,
             ));
         }
@@ -758,7 +748,7 @@ impl HippoServer {
                     ""
                 };
                 format!(
-                    "handoff `{name}` saved · only in project {key}{replaces} · {} · {}",
+                    "handoff `{name}` saved · in project {key}{replaces} · {} · {}",
                     &c[..8],
                     self.backup_note(&vault)
                 )
@@ -878,11 +868,6 @@ impl HippoServer {
         idx.refresh(&vault.memories_dir()).map_err(err)?;
         let limit = a.limit.unwrap_or(10);
         let found = idx.search(&a.query, limit * 4).map_err(err)?;
-        let elsewhere = self
-            .scope
-            .read()
-            .unwrap()
-            .elsewhere(found.iter().filter_map(|h| vault.read_memory(&h.name).ok()));
         let hits: Vec<_> = found
             .into_iter()
             .filter(|h| vault.read_memory(&h.name).is_ok_and(|m| self.visible(&m)))
@@ -930,10 +915,6 @@ impl HippoServer {
             })
             .collect::<Vec<_>>()
             .join("\n");
-        let body = match elsewhere {
-            Some(e) => format!("{body}\nMore matches in other projects, not visible from this one: {e}. Tell the user if they could matter.").trim_start().to_string(),
-            None => body,
-        };
         self.reply(&vault, receipt, body)
     }
 
@@ -1075,17 +1056,16 @@ impl HippoServer {
         }
     }
 
-    /// Pending changes reviewable here, and the rest (other projects: only counted, never shown).
+    /// Pending changes an agent may review, and the rest (private memories: only counted).
     fn split_pending(
         &self,
         vault: &Vault,
     ) -> Result<(Vec<crate::change::Pending>, Vec<crate::change::Pending>), McpError> {
-        let scope = self.scope.read().unwrap().clone();
         Ok(vault
             .pending_changes()
             .map_err(err)?
             .into_iter()
-            .partition(|p| p.visible_in(vault, &scope)))
+            .partition(|p| p.readable(vault)))
     }
 
     /// What a dialog asked and what the user answered (the funnel of the review).
@@ -1113,7 +1093,7 @@ impl HippoServer {
 
     /// Memory names a change may touch: visible here (removals pending included, for review).
     fn reviewable(&self, m: &Memory) -> bool {
-        m.visible_in(&self.scope.read().unwrap())
+        m.readable()
     }
 
     /// `renamed`: new name → old name for the renames earlier in this change, so later ops can
@@ -1185,7 +1165,7 @@ impl HippoServer {
                     .or_else(|| current(&name).and_then(|(_, old)| vault.read_memory(&old).ok()));
                 if existing.as_ref().is_some_and(|m| !self.reviewable(m)) {
                     return Err(McpError::invalid_params(
-                        format!("the name `{name}` is taken outside this project; pick another"),
+                        format!("the name `{name}` is taken; pick another"),
                         None,
                     ));
                 }
@@ -1333,7 +1313,7 @@ impl HippoServer {
     )]
     async fn pending_changes(&self) -> Result<CallToolResult, McpError> {
         let vault = self.vault()?;
-        let (pending, elsewhere) = self.split_pending(&vault)?;
+        let (pending, private) = self.split_pending(&vault)?;
         let mut body = vec![];
         for p in &pending {
             let mut t = format!(
@@ -1373,10 +1353,10 @@ impl HippoServer {
             body.push(t);
         }
         let mut receipt = format!("{} change(s) waiting for the user", pending.len());
-        if !elsewhere.is_empty() {
+        if !private.is_empty() {
             receipt += &format!(
-                "; {} more in other projects (not shown here): `decide_changes` with `elsewhere: true` approves them once the user confirms the counts",
-                elsewhere.len()
+                "; {} more on private memories: the user decides those with `hippo review` in a terminal",
+                private.len()
             );
         }
         self.reply(&vault, receipt, body.join("\n"))
@@ -1401,7 +1381,7 @@ impl HippoServer {
         ctx: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, McpError> {
         let vault = self.vault()?;
-        let (pending, elsewhere) = self.split_pending(&vault)?;
+        let (pending, _) = self.split_pending(&vault)?;
         let find = |h: &String| {
             pending.iter().find(|p| &handle(p) == h).ok_or_else(|| {
                 McpError::invalid_params(
@@ -1410,35 +1390,13 @@ impl HippoServer {
                 )
             })
         };
-        let mut yes = a.approve.iter().map(find).collect::<Result<Vec<_>, _>>()?;
+        let yes = a.approve.iter().map(find).collect::<Result<Vec<_>, _>>()?;
         let no = a.reject.iter().map(find).collect::<Result<Vec<_>, _>>()?;
-        let others: Vec<&crate::change::Pending> = if a.elsewhere {
-            elsewhere.iter().collect()
-        } else {
-            vec![]
-        };
         let lines = |list: &[&crate::change::Pending]| -> Vec<String> {
             list.iter()
                 .flat_map(|p| crate::change::describe(&vault, &p.ops(), true))
                 .collect()
         };
-        let mut places = std::collections::BTreeMap::<String, usize>::new();
-        for p in &others {
-            for k in p.places() {
-                *places.entry(k).or_default() += 1;
-            }
-        }
-        let others_line = format!(
-            "\nApply {} in other projects: {} ({})",
-            others.len(),
-            places
-                .iter()
-                .map(|(k, n)| format!("{k} {n}"))
-                .collect::<Vec<_>>()
-                .join(" · "),
-            crate::change::tally(&lines(&others))
-        );
-        yes.extend(others.iter().copied());
         if yes.is_empty() && no.is_empty() {
             return Err(McpError::invalid_params("nothing to decide", None));
         }
@@ -1448,16 +1406,12 @@ impl HippoServer {
                 .flat_map(|p| p.members.iter().map(|m| m.name.as_str())),
         );
         let mut message = "🦛 Decide these changes to your memory?".to_string();
-        let here = &yes[..yes.len() - others.len()];
-        if !here.is_empty() {
+        if !yes.is_empty() {
             message += &format!(
                 "\nApply {}: {}",
-                here.len(),
-                crate::change::summary(&lines(here))
+                yes.len(),
+                crate::change::summary(&lines(&yes))
             );
-        }
-        if !others.is_empty() {
-            message += &others_line;
         }
         if !no.is_empty() {
             message += &format!(

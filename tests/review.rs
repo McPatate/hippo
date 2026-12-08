@@ -138,8 +138,8 @@ fn migrates_folder_scopes_to_project_keys() {
     std::fs::rename(&repo, &moved).unwrap();
     let here = Scope::here(&v, &moved);
     assert_eq!(here.keys, vec!["safetensors"]);
-    assert!(v.read_memory("abs").unwrap().visible_in(&here));
-    assert!(!v.read_memory("dead").unwrap().visible_in(&here));
+    assert!(v.read_memory("abs").unwrap().local_to(&here));
+    assert!(!v.read_memory("dead").unwrap().local_to(&here));
 }
 
 #[test]

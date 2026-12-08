@@ -36,7 +36,7 @@ There are plenty of memory tools for AI agents. hippo is built around one promis
 | `hippo` / `hippo status` | local · uploaded · verified, at a glance |
 | `hippo add <name> [-m …] [-t user\|feedback\|project\|reference\|note]` | save a memory (stdin / `$EDITOR` work too) |
 | `hippo ls`, `show`, `search`, `rm` | browse |
-| `hippo project [link <key> [dir]]` | projects that scoped memories belong to; recognized by git repo, so moves and clones just work |
+| `hippo project [link <key> [dir]]` | projects that memories belong to (which sessions list them, not who may read them); recognized by git repo, so moves and clones just work |
 | `hippo trigger <name> [regex…]` · `hippo match '<text>'` | push a memory to agents when a tool call or prompt matches · try what a command or prompt would bring up |
 | `hippo review` | approve or reject what agents changed (their writes are drafts until you do) |
 | `hippo save` | commit edits made directly to the files |

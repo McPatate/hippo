@@ -23,7 +23,7 @@ name: prefers-rust          # slug, = file stem
 description: one line
 type: user | feedback | project | reference | note | handoff
 tags: a, b
-visibility: all | private | project:<key>   # who may read it (default all)
+visibility: all | private | project:<key>   # where it belongs (default all); private: never given to agents
 triggers: pop-os|192\.168\.1\.7           # one regex (case-insensitive): push the memory to an agent when
                                             # a tool call or a prompt matches (approved memories only)
 by: user | <agent>          # who wrote this version
@@ -34,7 +34,7 @@ change: 3fa9c1              # the pending change it belongs to (with `into:` / `
 Body (Markdown).
 ```
 
-A project is a key in `projects.toml`, not a folder: an agent is in project `<key>` when its folder's git repo has one of the key's root commits (true for every clone, wherever it lives and whatever it is called), else when its folder is inside one of the key's paths. hippo learns new paths and root commits as they match, so moves and renames need nothing.
+A project says which sessions list a memory at their start, not who may read it: agents can search and recall every memory that isn't `private` from any folder. A project is a key in `projects.toml`, not a folder: an agent is in project `<key>` when its folder's git repo has one of the key's root commits (true for every clone, wherever it lives and whatever it is called), else when its folder is inside one of the key's paths. hippo learns new paths and root commits as they match, so moves and renames need nothing.
 
 ```toml
 [projects.safetensors]

@@ -258,28 +258,6 @@ impl Scope {
     }
 
     /// Does `project:<p>` include this scope? (`p` an absolute path: a not yet migrated value.)
-    /// Where the memories this scope hides live, as `hippo 1, work 2`: a count per project, never a name.
-    pub fn elsewhere(
-        &self,
-        memories: impl Iterator<Item = crate::memory::Memory>,
-    ) -> Option<String> {
-        let mut per: BTreeMap<String, usize> = BTreeMap::new();
-        for m in memories.filter(|m| m.status() != Some("forget")) {
-            match m.visibility() {
-                crate::memory::Visibility::Project(p) if !self.includes(&p) => {
-                    *per.entry(p).or_default() += 1
-                }
-                _ => {}
-            }
-        }
-        (!per.is_empty()).then(|| {
-            per.iter()
-                .map(|(p, n)| format!("{p} {n}"))
-                .collect::<Vec<_>>()
-                .join(", ")
-        })
-    }
-
     pub fn includes(&self, p: &str) -> bool {
         self.keys.iter().any(|k| k.eq_ignore_ascii_case(p))
             || (p.starts_with('/') && self.dir.starts_with(p))

@@ -252,8 +252,6 @@ enum RemoteCmd {
 /// Output sink: human (stderr/stdout, colors) or agent (one JSON object on stdout).
 struct Out {
     agent: bool,
-    /// The agent's project, resolved on first use.
-    scope: std::cell::OnceCell<hippo::project::Scope>,
 }
 
 impl Out {
@@ -262,29 +260,15 @@ impl Out {
         !self.agent && hippo::safety::detected_agent().is_none()
     }
 
-    /// Agents only see memories scoped to their working folder (same rule as MCP); humans see all.
+    /// Agents see every memory but the private ones (same rule as MCP); humans see all.
     /// Keyed on the agent environment, not the output mode, so `--human` is no way around it.
-    fn sees(&self, v: &Vault, m: &Memory) -> bool {
-        self.sees_all() || (m.status() != Some("forget") && self.in_scope(v, m))
+    fn sees(&self, m: &Memory) -> bool {
+        self.sees_all() || (m.status() != Some("forget") && m.readable())
     }
 
-    /// Scoped to the agent's working folder, whatever its review status.
-    fn in_scope(&self, v: &Vault, m: &Memory) -> bool {
-        self.sees_all()
-            || m.visible_in(self.scope.get_or_init(|| {
-                hippo::project::Scope::here(v, &std::env::current_dir().unwrap_or_default())
-            }))
-    }
-
-    /// A pending change this caller may review: its memories seen here before or after it.
+    /// A pending change this caller may review.
     fn sees_change(&self, v: &Vault, p: &Pending) -> bool {
-        self.sees_all()
-            || p.visible_in(
-                v,
-                self.scope.get_or_init(|| {
-                    hippo::project::Scope::here(v, &std::env::current_dir().unwrap_or_default())
-                }),
-            )
+        self.sees_all() || p.readable(v)
     }
 
     /// Who is writing: `None` for the user, else the agent (its changes wait for review).
@@ -1064,7 +1048,7 @@ async fn run(cli: &Cli, out: &Out) -> Result<()> {
             };
             let memories = v.list().unwrap_or_default();
             let scope = hippo::project::Scope::here(&v, &cwd);
-            let eligible = hippo::trigger::eligible(&memories, &scope);
+            let eligible = hippo::trigger::eligible(&memories);
             if let Some(text) = text {
                 let fired = hippo::trigger::fired(&eligible, text);
                 let related = hippo::trigger::related(&eligible, text);
@@ -1237,7 +1221,7 @@ async fn run(cli: &Cli, out: &Out) -> Result<()> {
             let mut m = v
                 .read_memory(name)
                 .ok()
-                .filter(|m| out.sees(&v, m))
+                .filter(|m| out.sees(m))
                 .with_context(|| format!("no memory named `{name}`"))?;
             let triggers = hippo::trigger::join(patterns)?;
             if triggers.is_empty() {
@@ -1300,8 +1284,8 @@ async fn run(cli: &Cli, out: &Out) -> Result<()> {
             }
             let v = open_vault(cli)?;
             let existing = v.read_memory(name).ok();
-            if existing.as_ref().is_some_and(|m| !out.sees(&v, m)) {
-                bail!("the name `{name}` is taken outside this project; pick another");
+            if existing.as_ref().is_some_and(|m| !out.sees(m)) {
+                bail!("the name `{name}` is taken; pick another");
             }
             let body = read_body(
                 out.agent,
@@ -1395,7 +1379,7 @@ async fn run(cli: &Cli, out: &Out) -> Result<()> {
             let list: Vec<Memory> = v
                 .list()?
                 .into_iter()
-                .filter(|m| kind.as_ref().is_none_or(|k| &m.kind == k) && out.sees(&v, m))
+                .filter(|m| kind.as_ref().is_none_or(|k| &m.kind == k) && out.sees(m))
                 .collect();
             out.done(
                 json!({"memories": list.iter().map(|m| json!({"name": m.name, "type": m.kind, "description": m.description, "tags": m.tags, "unconfirmed": m.needs_review()})).collect::<Vec<_>>()}),
@@ -1408,7 +1392,7 @@ async fn run(cli: &Cli, out: &Out) -> Result<()> {
             let m = v
                 .read_memory(name)
                 .ok()
-                .filter(|m| out.sees(&v, m))
+                .filter(|m| out.sees(m))
                 .with_context(|| format!("no memory named `{name}`"))?;
             out.done(
                 json!({"name": m.name, "type": m.kind, "description": m.description, "tags": m.tags, "body": m.body,
@@ -1509,7 +1493,7 @@ async fn run(cli: &Cli, out: &Out) -> Result<()> {
                 );
                 return Ok(());
             }
-            // Memories scoped to a project no folder matches: no agent can see them.
+            // Memories of a project no folder matches: no session lists them.
             // (Without a root commit or an existing folder, nothing on this machine can match.)
             let reg = hippo::project::Registry::load(&v.root)?;
             let unlinked: Vec<String> = reg
@@ -1523,7 +1507,7 @@ async fn run(cli: &Cli, out: &Out) -> Result<()> {
             let stranded = v.list()?.iter().filter(|m| matches!(m.visibility(), hippo::memory::Visibility::Project(k) if unlinked.contains(&k))).count();
             if stranded > 0 {
                 out.say(yellow(&format!(
-                    "⚠ {stranded} memories belong to projects no folder is linked to ({}), so no agent sees them\n  → `hippo project link <key> <dir>`, or rescope them\n",
+                    "⚠ {stranded} memories belong to projects no folder is linked to ({}), so no session lists them\n  → `hippo project link <key> <dir>`, or rescope them\n",
                     unlinked.join(", ")
                 )));
             }
@@ -1589,21 +1573,14 @@ async fn run(cli: &Cli, out: &Out) -> Result<()> {
             let mut idx = Index::open(&v.root)?;
             idx.refresh(&v.memories_dir())?;
             let found = idx.search(&query.join(" "), *limit * 4)?;
-            let elsewhere = match out.sees_all() {
-                true => None,
-                false => {
-                    hippo::project::Scope::here(&v, &std::env::current_dir().unwrap_or_default())
-                        .elsewhere(found.iter().filter_map(|h| v.read_memory(&h.name).ok()))
-                }
-            };
             let hits: Vec<_> = found
                 .into_iter()
-                .filter(|h| v.read_memory(&h.name).is_ok_and(|m| out.sees(&v, &m)))
+                .filter(|h| v.read_memory(&h.name).is_ok_and(|m| out.sees(&m)))
                 .take(*limit)
                 .collect();
             out.done(
                 // Privacy mode: no snippets for agents unless enabled.
-                json!({"elsewhere": elsewhere, "hits": hits.iter().map(|h| {
+                json!({"hits": hits.iter().map(|h| {
                     let snip = !out.sees_all() && !GlobalConfig::load().is_ok_and(|g| g.search_snippets);
                     json!({"name": h.name, "description": h.description, "snippet": if snip { None } else { Some(&h.snippet) }})
                 }).collect::<Vec<_>>()}),
@@ -1618,7 +1595,7 @@ async fn run(cli: &Cli, out: &Out) -> Result<()> {
         }
         Cmd::Rm { name } => {
             let v = open_vault(cli)?;
-            if !v.read_memory(name).is_ok_and(|m| out.sees(&v, &m)) {
+            if !v.read_memory(name).is_ok_and(|m| out.sees(&m)) {
                 bail!("no memory named `{name}`");
             }
             if let Some(a) = out.writer() {
@@ -1961,10 +1938,7 @@ fn backup_in_background(cli: &Cli) {
 async fn main() {
     let cli = Cli::parse();
     let agent = cli.agent || (!cli.human && hippo::safety::detected_agent().is_some());
-    let out = Out {
-        agent,
-        scope: Default::default(),
-    };
+    let out = Out { agent };
     let before = backed_up_head(&cli);
     let res = run(&cli, &out).await;
     if let Some(before) = before

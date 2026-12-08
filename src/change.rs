@@ -717,29 +717,16 @@ pub struct Pending {
 }
 
 impl Pending {
-    /// Reviewable from `scope`: each memory is seen there now or was before the change, so a
-    /// memory moved to another project can still be decided where it came from.
-    pub fn visible_in(&self, vault: &Vault, scope: &crate::project::Scope) -> bool {
+    /// Reviewable with an agent: none of its memories is private, now or before the change.
+    pub fn readable(&self, vault: &Vault) -> bool {
         self.members.iter().all(|m| {
-            m.visible_in(scope)
-                || vault
+            m.readable()
+                && vault
                     .approved_version(&m.name)
                     .ok()
                     .flatten()
-                    .is_some_and(|t| Memory::parse(&m.name, &t).visible_in(scope))
+                    .is_none_or(|t| Memory::parse(&m.name, &t).readable())
         })
-    }
-
-    /// Where its memories are seen: project keys, `everywhere` or `private`.
-    pub fn places(&self) -> BTreeSet<String> {
-        self.members
-            .iter()
-            .map(|m| match m.visibility() {
-                Visibility::All => "everywhere".into(),
-                Visibility::Private => "private".into(),
-                Visibility::Project(p) => p,
-            })
-            .collect()
     }
 
     /// The change as operations, rebuilt from its files (for `describe`).

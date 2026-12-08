@@ -14,12 +14,18 @@ const STALE_DAYS: i64 = 7;
 
 /// Handoffs first (work to pick up), then how the user wants agents to work, then this project's
 /// memories, then the rest; newest first within each group. Once `budget` is reached the rest is
-/// listed by name only, so the rules are the last thing a big project pushes out.
+/// listed by name only, so the rules are the last thing a big project pushes out. Other projects'
+/// memories are only counted: an agent may read them, but they aren't this session's business.
 pub fn index(memories: &[Memory], scope: &Scope, budget: usize) -> String {
-    let mut seen: Vec<&Memory> = memories
+    let (mut seen, others): (Vec<&Memory>, Vec<&Memory>) = memories
         .iter()
-        .filter(|m| m.status() != Some("forget") && m.visible_in(scope))
-        .collect();
+        .filter(|m| m.status() != Some("forget") && m.readable())
+        .partition(|m| m.local_to(scope));
+    let elsewhere = match others.len() {
+        0 => String::new(),
+        n => format!("- … {n} more in other projects: `search_memories` finds them\n"),
+    };
+    let budget = budget - elsewhere.len();
     let rank = |m: &Memory| match (m.visibility(), m.kind.as_str()) {
         (_, "handoff") => 0,
         (_, "feedback" | "user") => 1,
@@ -89,7 +95,7 @@ pub fn index(memories: &[Memory], scope: &Scope, budget: usize) -> String {
         }
         out += &line;
     }
-    out
+    out + &elsewhere
 }
 
 const MORE: &str = "more, by name (`recall` them, or `search_memories`):";
@@ -173,9 +179,11 @@ mod tests {
             gone,
         ];
         let idx = index(&ms, &scope, BUDGET);
+        assert!(idx.ends_with("- … 1 more in other projects: `search_memories` finds them\n"));
         let names: Vec<&str> = idx
             .lines()
             .skip(1)
+            .filter(|l| !l.starts_with("- …"))
             .map(|l| l[2..].split(' ').next().unwrap())
             .collect();
         assert_eq!(names, ["style", "st-plan", "misc"]);

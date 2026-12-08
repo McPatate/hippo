@@ -169,53 +169,50 @@ fn pending_changes_are_decided_in_one_dialog() {
 }
 
 #[test]
-fn changes_in_other_projects_are_approved_by_count_only() {
+fn other_projects_are_readable_and_private_memories_are_not() {
     let (tmp, v) = setup();
-    let mut m = Memory {
-        name: "elsewhere-only".into(),
-        kind: "project".into(),
-        body: "Secret plan.".into(),
-        ..Default::default()
+    let mem = |name: &str, vis: &str| {
+        let mut m = Memory {
+            name: name.into(),
+            kind: "project".into(),
+            description: "funes compared".into(),
+            body: "The plan.".into(),
+            ..Default::default()
+        };
+        m.extra.insert("visibility".into(), vis.into());
+        m
     };
-    m.extra.insert("visibility".into(), "project:other".into());
-    v.remember_by(&m, Some("claude-code")).unwrap();
+    v.remember(&mem("funes-notes", "project:other")).unwrap();
+    v.remember(&mem("funes-diary", "private")).unwrap();
+    v.remember_by(&mem("funes-draft", "project:other"), Some("claude-code"))
+        .unwrap();
+    v.remember_by(&mem("funes-secret", "private"), Some("claude-code"))
+        .unwrap();
     let mut c = Client::start(&v, tmp.path(), true);
-    let (_, list) = c.call("pending_changes", json!({}), "accept");
-    assert!(
-        list.contains("1 more in other projects") && !list.contains("Secret plan"),
-        "{list}"
-    );
-    let (shown, out) = c.call("decide_changes", json!({"elsewhere": true}), "accept");
-    assert_eq!(
-        shown.unwrap(),
-        "🦛 Decide these changes to your memory?\nApply 1 in other projects: other 1 (1 new)\nTo see more first: decline and ask."
-    );
-    assert!(out.contains("1 applied"), "{out}");
-    assert!(!v.read_memory("elsewhere-only").unwrap().needs_review());
-}
-
-#[test]
-fn search_says_where_hidden_matches_live() {
-    let (tmp, v) = setup();
-    let mut m = Memory {
-        name: "funes-notes".into(),
-        kind: "project".into(),
-        description: "funes compared".into(),
-        body: "Secret plan.".into(),
-        ..Default::default()
-    };
-    m.extra.insert("visibility".into(), "project:other".into());
-    v.remember(&m).unwrap();
-    let mut c = Client::start(&v, tmp.path(), false);
     let (_, out) = c.call("search_memories", json!({"query": "funes"}), "accept");
     assert!(
-        out.contains("no matches") && out.contains("not visible from this one: other 1."),
+        out.contains("funes-notes") && !out.contains("funes-diary"),
         "{out}"
     );
+    let (_, out) = c.call("recall", json!({"name": "funes-notes"}), "accept");
+    assert!(out.contains("The plan."), "{out}");
+    let (_, out) = c.call("recall", json!({"name": "funes-diary"}), "accept");
+    assert!(out.contains("no memory named"), "{out}");
+
+    let (_, list) = c.call("pending_changes", json!({}), "accept");
     assert!(
-        !out.contains("funes-notes") && !out.contains("Secret plan"),
-        "{out}"
+        list.contains("handle `funes-draft`")
+            && list.contains("1 more on private memories")
+            && !list.contains("funes-secret"),
+        "{list}"
     );
+    let (_, out) = c.call(
+        "decide_changes",
+        json!({"approve": ["funes-draft"]}),
+        "accept",
+    );
+    assert!(out.contains("1 applied"), "{out}");
+    assert!(!v.read_memory("funes-draft").unwrap().needs_review());
 }
 
 #[test]
@@ -230,7 +227,7 @@ fn project_writes_say_where_they_are_seen_and_refuse_unknown_projects() {
         .into_keys()
         .next()
         .unwrap();
-    assert!(out.contains(&format!("only in project {here}")), "{out}");
+    assert!(out.contains(&format!("in project {here}")), "{out}");
 
     let (_, out) = c.call(
         "remember",
@@ -355,7 +352,7 @@ fn handoffs_replace_the_last_one_on_their_topic_without_review() {
     let name = format!("{key}-handoff-0-9-release");
     assert!(
         out.starts_with(&format!(
-            "🦛 hippo handoff `{name}` saved · only in project {key} · "
+            "🦛 hippo handoff `{name}` saved · in project {key} · "
         )) && !out.contains("replaces"),
         "{out}"
     );
@@ -473,7 +470,7 @@ fn a_folder_in_several_projects_names_the_handoff_project() {
         "accept",
     );
     assert!(
-        out.contains("handoff `engine-handoff-ci` saved · only in project engine"),
+        out.contains("handoff `engine-handoff-ci` saved · in project engine"),
         "{out}"
     );
 }

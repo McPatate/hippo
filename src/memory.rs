@@ -127,8 +127,14 @@ impl Memory {
         }
     }
 
-    /// Visible to an agent working in `scope`?
-    pub fn visible_in(&self, scope: &crate::project::Scope) -> bool {
+    /// May agents read it? Anything but `private`, from any folder: a project says where a
+    /// memory belongs, not who may read it.
+    pub fn readable(&self) -> bool {
+        self.visibility() != Visibility::Private
+    }
+
+    /// Belongs to an agent working in `scope`: seen everywhere, or in one of its projects.
+    pub fn local_to(&self, scope: &crate::project::Scope) -> bool {
         match self.visibility() {
             Visibility::All => true,
             Visibility::Private => false,
@@ -273,15 +279,16 @@ mod tests {
             dir: "/Users/x/work/safetensors".into(),
             keys: vec!["st".into()],
         };
-        assert!(m.visible_in(&here));
+        assert!(m.local_to(&here));
         m.extra.insert("visibility".into(), "project:st".into());
-        assert!(m.visible_in(&here));
-        assert!(!m.visible_in(&Scope {
+        assert!(m.local_to(&here));
+        let elsewhere = Scope {
             dir: "/Users/x/work/safetensors".into(),
-            keys: vec![]
-        }));
+            keys: vec![],
+        };
+        assert!(!m.local_to(&elsewhere) && m.readable());
         m.extra.insert("visibility".into(), "private".into());
-        assert!(!m.visible_in(&here));
+        assert!(!m.local_to(&here) && !m.readable());
     }
 
     #[test]
