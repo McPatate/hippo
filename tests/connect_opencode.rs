@@ -35,7 +35,7 @@ fn connect_and_disconnect_round_trip() {
     let skill = dir.join("skills/hippo/SKILL.md");
     assert!(!hippo::connect::opencode::connected());
 
-    let r = hippo::connect::opencode::connect(true).unwrap();
+    let r = hippo::connect::opencode::connect(true, true).unwrap();
     assert!(r.mcp.starts_with("added"), "{}", r.mcp);
     assert_eq!(r.statusline, "added");
     assert!(hippo::connect::opencode::connected());
@@ -53,11 +53,14 @@ fn connect_and_disconnect_round_trip() {
     );
     assert!(!text.contains("{{") && !text.contains("AskUserQuestion"));
 
-    let r = hippo::connect::opencode::connect(false).unwrap();
+    assert!(read(&tui).contains("const PIXEL = true"));
+    hippo::connect::opencode::connect(true, false).unwrap();
+    assert!(read(&tui).contains("const PIXEL = false"), "--no-pixel");
+    let r = hippo::connect::opencode::connect(false, true).unwrap();
     assert_eq!(r.mcp, "already set");
     assert_eq!(r.skill, "already set");
     assert!(!tui.exists(), "--no-statusline");
-    hippo::connect::opencode::connect(true).unwrap();
+    hippo::connect::opencode::connect(true, true).unwrap();
 
     let r = hippo::connect::opencode::disconnect().unwrap();
     assert_eq!(r.mcp, "removed");
@@ -67,7 +70,7 @@ fn connect_and_disconnect_round_trip() {
     // Never replace or remove somebody else's plugin.
     std::fs::create_dir_all(plugin.parent().unwrap()).unwrap();
     std::fs::write(&plugin, "// my own plugin\n").unwrap();
-    let r = hippo::connect::opencode::connect(false).unwrap();
+    let r = hippo::connect::opencode::connect(false, true).unwrap();
     assert!(r.mcp.starts_with("skipped"), "{}", r.mcp);
     hippo::connect::opencode::disconnect().unwrap();
     assert_eq!(read(&plugin), "// my own plugin\n");

@@ -1,33 +1,78 @@
 // Managed by `hippo connect opencode`; `hippo disconnect opencode` removes this file.
 import { Plugin } from "@opencode/plugin/tui"
 import { execFile } from "node:child_process"
-import { createSignal } from "solid-js"
+import { createSignal, For } from "solid-js"
 
 const HIPPO = __HIPPO_EXE__
+// The pixel buddy, or one plain line (`hippo connect opencode --no-pixel`).
+const PIXEL = __HIPPO_PIXEL__
+
+type Span = { text: string; fg?: string; bg?: string; dim?: boolean }
+const BASIC = ["#000000", "#cc5555", "#55aa55", "#ccaa44", "#5588cc", "#aa66cc", "#44aaaa", "#cccccc"]
+const hex = (r: string, g: string, b: string) =>
+  "#" + [r, g, b].map((n) => Number(n).toString(16).padStart(2, "0")).join("")
+
+// hippo draws with ANSI colors; OpenTUI wants them as styled spans.
+function spans(line: string): Span[] {
+  const out: Span[] = []
+  let style: Omit<Span, "text"> = {}
+  for (const part of line.split(/(\x1b\[[0-9;]*m)/)) {
+    const codes = part.match(/^\x1b\[([0-9;]*)m$/)?.[1].split(";")
+    if (!codes) {
+      if (part) out.push({ text: part, ...style })
+      continue
+    }
+    for (let i = 0; i < codes.length; i++) {
+      const code = Number(codes[i] || 0)
+      if (code === 0) style = {}
+      else if (code === 2) style = { ...style, dim: true }
+      else if ((code === 38 || code === 48) && codes[i + 1] === "2") {
+        style = { ...style, [code === 38 ? "fg" : "bg"]: hex(codes[i + 2], codes[i + 3], codes[i + 4]) }
+        i += 4
+      } else if (code >= 30 && code <= 37) style = { ...style, fg: BASIC[code - 30] }
+    }
+  }
+  return out
+}
 
 export default Plugin.define({
   id: "hippo.tui",
   setup(context) {
-    const [line, setLine] = createSignal("🦛 hippo")
-    // One plain line, redrawn without blocking the UI.
+    const [lines, setLines] = createSignal<Span[][]>([[{ text: "🦛 hippo" }]])
+    let shown = ""
+    // Redrawn without blocking the UI.
     const draw = () => {
-      const child = execFile(
-        HIPPO,
-        ["statusline"],
-        { timeout: 5_000, env: { ...process.env, NO_COLOR: "1", AI_AGENT: "opencode" } },
-        (error, stdout) => {
-          const text = error ? "" : stdout.trim()
-          if (text) setLine(text)
-        },
-      )
+      const env = { ...process.env, AI_AGENT: "opencode", ...(PIXEL ? { HIPPO_PIXEL: "1" } : { NO_COLOR: "1" }) }
+      const child = execFile(HIPPO, ["statusline"], { timeout: 5_000, env }, (error, stdout) => {
+        const text = error ? "" : stdout.trimEnd()
+        if (!text || text === shown) return
+        shown = text
+        setLines(text.split("\n").map(spans))
+      })
       child.stdin?.end("{}")
     }
     draw()
-    const timer = setInterval(draw, 2_000)
+    const timer = setInterval(draw, PIXEL ? 1_000 : 2_000)
     timer.unref?.()
-    const render = () => <text fg={context.theme.text.muted}>{line()}</text>
-    context.ui.slot({ append: "home.footer.status", render })
-    context.ui.slot({ append: "prompt.footer.status", render })
+    const muted = context.theme.text.muted
+    const row = (line: Span[]) => (
+      <text fg={muted}>
+        <For each={line}>{(s) => <span style={{ fg: s.fg ?? (s.dim ? muted : undefined), bg: s.bg }}>{s.text}</span>}</For>
+      </text>
+    )
+    if (PIXEL) {
+      const render = () => (
+        <box flexDirection="column">
+          <For each={lines()}>{row}</For>
+        </box>
+      )
+      context.ui.slot({ append: "home.footer", render })
+      context.ui.slot({ append: "prompt.footer", render })
+    } else {
+      const render = () => row(lines()[0])
+      context.ui.slot({ append: "home.footer.status", render })
+      context.ui.slot({ append: "prompt.footer.status", render })
+    }
     return () => clearInterval(timer)
   },
 })

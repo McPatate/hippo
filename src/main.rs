@@ -243,6 +243,9 @@ enum Harness {
         /// Don't add hippo to the TUI's footer
         #[arg(long)]
         no_statusline: bool,
+        /// One plain line in the footer, without the pixel hippo buddy
+        #[arg(long)]
+        no_pixel: bool,
     },
 }
 
@@ -816,7 +819,7 @@ async fn cmd_init(
         } else if (interactive || yes)
             && ask("Connect opencode? (memory tools, instructions, session context, status line)")?
         {
-            let r = hippo::connect::opencode::connect(true)?;
+            let r = hippo::connect::opencode::connect(true, true)?;
             out.say(format!(
                 "  {} opencode connected: plugin {} · skill {}",
                 green("✓"),
@@ -1284,10 +1287,14 @@ async fn run(cli: &Cli, out: &Out) -> Result<()> {
             Ok(())
         }
         Cmd::Connect {
-            harness: Some(Harness::Opencode { no_statusline }),
+            harness:
+                Some(Harness::Opencode {
+                    no_statusline,
+                    no_pixel,
+                }),
             ..
         } => {
-            let r = hippo::connect::opencode::connect(!*no_statusline)?;
+            let r = hippo::connect::opencode::connect(!*no_statusline, !*no_pixel)?;
             out.done(json!(r), || portable_connected("opencode", &r));
             Ok(())
         }

@@ -29,10 +29,11 @@ fn skill_path() -> PathBuf {
     config_dir().join("skills/hippo/SKILL.md")
 }
 
-fn fill(template: &str) -> String {
+fn fill(template: &str, pixel: bool) -> String {
     let json = |s: &str| serde_json::to_string(s).unwrap();
     template
         .replace("__HIPPO_EXE__", &json(&super::exe()))
+        .replace("__HIPPO_PIXEL__", if pixel { "true" } else { "false" })
         .replace(
             "__HIPPO_INSTRUCTIONS__",
             &json(&super::instructions("opencode")),
@@ -48,14 +49,14 @@ pub fn connected() -> bool {
         .is_ok_and(|t| t.contains("Managed by `hippo connect opencode`"))
 }
 
-pub fn connect(statusline: bool) -> Result<HarnessReport> {
+pub fn connect(statusline: bool, pixel: bool) -> Result<HarnessReport> {
     if !available() {
         bail!(
             "OpenCode CLI (`opencode`) not found on PATH\n  → Install OpenCode, or add the MCP server manually: `hippo mcp`"
         );
     }
     std::fs::create_dir_all(plugin_path().parent().unwrap())?;
-    let plugin = super::install_managed(&plugin_path(), &fill(PLUGIN), "opencode")?;
+    let plugin = super::install_managed(&plugin_path(), &fill(PLUGIN, pixel), "opencode")?;
     let by_plugin = |what: &str| match plugin.as_str() {
         "added" | "updated" => format!("{plugin} ({what})"),
         _ => plugin.clone(),
@@ -74,7 +75,7 @@ pub fn connect(statusline: bool) -> Result<HarnessReport> {
         )
         .unwrap_or_else(|e| format!("failed: {e:#}")),
         statusline: if statusline {
-            super::install_managed(&tui_path(), &fill(TUI), "opencode")?
+            super::install_managed(&tui_path(), &fill(TUI, pixel), "opencode")?
         } else {
             super::remove_managed(&tui_path(), "opencode")?;
             "skipped".into()
