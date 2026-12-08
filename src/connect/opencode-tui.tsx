@@ -61,7 +61,7 @@ export default Plugin.define({
       </text>
     )
     if (PIXEL) {
-      // Its own rows under the prompt: inside the footer row it is squeezed and wraps.
+      // After the footer's hints, never shrunk or wrapped: appended inside it, the rows were squeezed.
       context.ui.slot({
         after: "prompt.footer",
         render: () => (
