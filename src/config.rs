@@ -52,6 +52,9 @@ pub struct GlobalConfig {
     /// Paths hippo added to Claude Code's `sandbox.filesystem.denyRead`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub claude_sandbox_added: Vec<String>,
+    /// The status line hippo wrapped in agy's settings, restored by `hippo disconnect agy`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agy_statusline_backup: Option<String>,
     /// A pre-existing pi MCP entry replaced by `hippo connect pi`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pi_mcp_backup: Option<String>,

@@ -164,6 +164,7 @@ pub fn connect(pixel: bool) -> Result<HarnessReport> {
             "/skill:hippo review",
         )
         .unwrap_or_else(|e| format!("failed: {e:#}")),
+        statusline: String::new(),
     })
 }
 
@@ -173,5 +174,6 @@ pub fn disconnect() -> Result<HarnessReport> {
         instructions: super::remove_instruction_block(&pi_dir().join("AGENTS.md"), "pi", false)?,
         session_start: super::remove_managed(&extension_path(), "pi")?,
         skill: super::remove_skill(&skill_path()).unwrap_or_else(|e| format!("failed: {e:#}")),
+        statusline: String::new(),
     })
 }

@@ -1,7 +1,7 @@
 //! Antigravity CLI (`agy`): one user plugin holding the MCP server, the rules, the hooks and the skill.
 
 use super::HarnessReport;
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
@@ -64,7 +64,97 @@ pub fn connected() -> bool {
     is_ours(&plugin_dir())
 }
 
-pub fn connect() -> Result<HarnessReport> {
+fn settings_path() -> PathBuf {
+    dirs::home_dir()
+        .unwrap_or_default()
+        .join(".gemini/antigravity-cli/settings.json")
+}
+
+fn load_settings() -> Result<Value> {
+    let path = settings_path();
+    if !path.exists() {
+        return Ok(json!({}));
+    }
+    serde_json::from_str(&std::fs::read_to_string(&path)?)
+        .with_context(|| format!("{} is not valid JSON: not touching it", path.display()))
+}
+
+/// agy keeps its settings readable by the user only: so does the rewritten file.
+fn save_settings(settings: &Value) -> Result<()> {
+    let path = settings_path();
+    crate::util::atomic_write(&path, pretty(settings).as_bytes())?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
+    }
+    Ok(())
+}
+
+fn ours(line: Option<&Value>) -> bool {
+    line.and_then(|l| l["command"].as_str())
+        .is_some_and(super::is_ours)
+}
+
+/// The buddy below agy's own status line, or after the user's command if they set one.
+fn connect_statusline(pixel: bool) -> Result<String> {
+    let mut settings = load_settings()?;
+    let obj = settings
+        .as_object_mut()
+        .context("settings.json is not a JSON object")?;
+    let existing = obj.get("statusLine").filter(|l| l.is_object()).cloned();
+    let mut gc = crate::config::GlobalConfig::load()?;
+    let theirs = if ours(existing.as_ref()) {
+        gc.agy_statusline_backup
+            .as_ref()
+            .and_then(|b| serde_json::from_str::<Value>(b).ok())
+    } else {
+        gc.agy_statusline_backup = existing.as_ref().map(serde_json::to_string).transpose()?;
+        gc.save()?;
+        existing
+    };
+    let wrapped = theirs.as_ref().and_then(|t| t["command"].as_str());
+    let mut line = theirs
+        .clone()
+        .unwrap_or_else(|| json!({"type": "command", "stack_with_default": true}));
+    line["command"] = json!(super::statusline_command(pixel, wrapped));
+    if obj.get("statusLine") == Some(&line) {
+        return Ok("already set".into());
+    }
+    obj.insert("statusLine".into(), line);
+    save_settings(&settings)?;
+    Ok(match wrapped {
+        Some(_) => "set, wrapping your existing status line",
+        None => "set, below agy's own",
+    }
+    .into())
+}
+
+fn disconnect_statusline() -> Result<String> {
+    let mut settings = load_settings()?;
+    let Some(obj) = settings
+        .as_object_mut()
+        .filter(|o| ours(o.get("statusLine")))
+    else {
+        return Ok("not ours, untouched".into());
+    };
+    let mut gc = crate::config::GlobalConfig::load()?;
+    let what = match gc.agy_statusline_backup.take() {
+        Some(b) => {
+            obj.insert("statusLine".into(), serde_json::from_str(&b)?);
+            "restored your previous status line"
+        }
+        None => {
+            obj.remove("statusLine");
+            "removed"
+        }
+    };
+    save_settings(&settings)?;
+    gc.save()?;
+    Ok(what.into())
+}
+
+pub fn connect(statusline: bool, pixel: bool) -> Result<HarnessReport> {
     if !available() {
         bail!(
             "Antigravity CLI (`agy`) not found on PATH\n  → Install it, or add the MCP server manually: `hippo mcp`"
@@ -99,11 +189,17 @@ pub fn connect() -> Result<HarnessReport> {
         instructions: at(2, ""),
         session_start: at(3, ""),
         skill: at(4, &format!(": {REVIEW}")),
+        statusline: if statusline {
+            connect_statusline(pixel).unwrap_or_else(|e| format!("failed: {e:#}"))
+        } else {
+            "skipped".into()
+        },
     })
 }
 
 pub fn disconnect() -> Result<HarnessReport> {
     let dir = plugin_dir();
+    let statusline = disconnect_statusline().unwrap_or_else(|e| format!("failed: {e:#}"));
     if !is_ours(&dir) {
         let untouched = || "untouched".to_string();
         return Ok(HarnessReport {
@@ -111,6 +207,7 @@ pub fn disconnect() -> Result<HarnessReport> {
             instructions: untouched(),
             session_start: untouched(),
             skill: untouched(),
+            statusline,
         });
     }
     for (name, _) in files() {
@@ -126,6 +223,7 @@ pub fn disconnect() -> Result<HarnessReport> {
         instructions: removed(),
         session_start: removed(),
         skill: removed(),
+        statusline,
     })
 }
 

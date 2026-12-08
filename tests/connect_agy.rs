@@ -31,8 +31,30 @@ fn connect_and_disconnect_round_trip() {
     std::fs::create_dir_all(&plugins).unwrap();
     assert!(!hippo::connect::agy::connected());
 
-    let r = hippo::connect::agy::connect().unwrap();
+    let settings = tmp.path().join(".gemini/antigravity-cli/settings.json");
+    std::fs::create_dir_all(settings.parent().unwrap()).unwrap();
+    let mine = r#"{"model": "m", "statusLine": {"command": "~/mine.sh", "padding": 1}}"#;
+    std::fs::write(&settings, mine).unwrap();
+    let line = || -> serde_json::Value {
+        serde_json::from_str::<serde_json::Value>(&read(&settings)).unwrap()["statusLine"].clone()
+    };
+
+    let r = hippo::connect::agy::connect(true, true).unwrap();
     assert!(r.mcp.starts_with("added"), "{}", r.mcp);
+    assert!(r.statusline.contains("wrapping"), "{}", r.statusline);
+    let command = line()["command"].as_str().unwrap().to_string();
+    assert!(
+        command.starts_with("HIPPO_PIXEL=1 ")
+            && command.ends_with(" statusline --wrap '~/mine.sh'"),
+        "{command}"
+    );
+    assert_eq!(line()["padding"], 1);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&settings).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
     assert!(hippo::connect::agy::connected());
     let json = |name: &str| -> serde_json::Value {
         serde_json::from_str(&read(&plugin.join(name))).unwrap()
@@ -58,25 +80,42 @@ fn connect_and_disconnect_round_trip() {
         "{skill}"
     );
 
-    let r = hippo::connect::agy::connect().unwrap();
+    let r = hippo::connect::agy::connect(true, true).unwrap();
     assert_eq!(r.mcp, "already set");
     assert_eq!(r.skill, "already set");
+    assert_eq!(r.statusline, "already set");
 
     // A file the user added to the plugin survives; the rest goes.
     std::fs::write(plugin.join("rules/mine.md"), "mine\n").unwrap();
     let r = hippo::connect::agy::disconnect().unwrap();
     assert_eq!(r.mcp, "removed");
+    let restored: serde_json::Value = serde_json::from_str(&read(&settings)).unwrap();
+    assert_eq!(
+        restored,
+        serde_json::from_str::<serde_json::Value>(mine).unwrap()
+    );
+
     assert!(!plugin.join("plugin.json").exists() && !plugin.join("skills").exists());
     assert_eq!(read(&plugin.join("rules/mine.md")), "mine\n");
     std::fs::remove_dir_all(&plugin).unwrap();
-    hippo::connect::agy::connect().unwrap();
+    hippo::connect::agy::connect(true, true).unwrap();
     hippo::connect::agy::disconnect().unwrap();
     assert!(!plugin.exists(), "nothing is left behind");
+
+    // No status line of their own: hippo's goes below agy's, and leaves with disconnect.
+    std::fs::write(&settings, r#"{"model": "m"}"#).unwrap();
+    hippo::connect::agy::connect(true, false).unwrap();
+    assert_eq!(line()["stack_with_default"], true);
+    assert!(!line()["command"].as_str().unwrap().contains("HIPPO_PIXEL"));
+    hippo::connect::agy::disconnect().unwrap();
+    assert!(line().is_null());
+    hippo::connect::agy::connect(true, true).unwrap();
+    hippo::connect::agy::disconnect().unwrap();
 
     // Never replace or remove somebody else's plugin.
     std::fs::create_dir_all(&plugin).unwrap();
     std::fs::write(plugin.join("plugin.json"), "{\"name\": \"hippo\"}\n").unwrap();
-    assert!(hippo::connect::agy::connect().is_err());
+    assert!(hippo::connect::agy::connect(true, true).is_err());
     assert_eq!(
         hippo::connect::agy::disconnect().unwrap().mcp,
         "was not registered"

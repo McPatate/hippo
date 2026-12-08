@@ -229,8 +229,15 @@ enum Harness {
         #[arg(long)]
         no_pixel: bool,
     },
-    /// Antigravity CLI (a `hippo` plugin: MCP + rules + session context and triggered memories + skill)
-    Agy,
+    /// Antigravity CLI (a `hippo` plugin: MCP + rules + session context and triggered memories + skill; status line)
+    Agy {
+        /// Don't touch the status line
+        #[arg(long)]
+        no_statusline: bool,
+        /// Plain one-line status, without the pixel hippo buddy
+        #[arg(long)]
+        no_pixel: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -785,7 +792,7 @@ async fn cmd_init(
         } else if (interactive || yes)
             && ask("Connect agy? (memory tools, instructions, session context)")?
         {
-            let r = hippo::connect::agy::connect()?;
+            let r = hippo::connect::agy::connect(true, true)?;
             out.say(format!(
                 "  {} agy connected: MCP {} · instructions {} · context {}",
                 green("✓"),
@@ -866,25 +873,30 @@ fn remote_for(v: &Vault) -> Result<(Key, Remote, RemoteConfig)> {
     Ok((Key::load(&config::key_path())?, Remote::open(&rc)?, rc))
 }
 
+fn portable_report(r: &hippo::connect::HarnessReport) -> String {
+    let mut lines = format!(
+        "  MCP          {}\n  instructions {}\n  context      {}\n  skill        {}",
+        r.mcp, r.instructions, r.session_start, r.skill
+    );
+    if !r.statusline.is_empty() {
+        lines += &format!("\n  status line  {}", r.statusline);
+    }
+    lines
+}
+
 fn portable_connected(name: &str, r: &hippo::connect::HarnessReport) -> String {
     format!(
-        "{} {name} connected\n  MCP          {}\n  instructions {}\n  context      {}\n  skill        {}\n  → Restart {name} (or reload its configuration) to load hippo. Undo anytime: `hippo disconnect {name}`",
+        "{} {name} connected\n{}\n  → Restart {name} (or reload its configuration) to load hippo. Undo anytime: `hippo disconnect {name}`",
         green("✓"),
-        r.mcp,
-        r.instructions,
-        r.session_start,
-        r.skill
+        portable_report(r)
     )
 }
 
 fn portable_disconnected(name: &str, r: &hippo::connect::HarnessReport) -> String {
     format!(
-        "{} {name} disconnected\n  MCP          {}\n  instructions {}\n  context      {}\n  skill        {}\n  Your vault and backups are untouched.",
+        "{} {name} disconnected\n{}\n  Your vault and backups are untouched.",
         green("✓"),
-        r.mcp,
-        r.instructions,
-        r.session_start,
-        r.skill
+        portable_report(r)
     )
 }
 
@@ -1226,15 +1238,19 @@ async fn run(cli: &Cli, out: &Out) -> Result<()> {
             Ok(())
         }
         Cmd::Connect {
-            harness: Some(Harness::Agy),
+            harness:
+                Some(Harness::Agy {
+                    no_statusline,
+                    no_pixel,
+                }),
             ..
         } => {
-            let r = hippo::connect::agy::connect()?;
+            let r = hippo::connect::agy::connect(!*no_statusline, !*no_pixel)?;
             out.done(json!(r), || portable_connected("agy", &r));
             Ok(())
         }
         Cmd::Disconnect {
-            harness: Harness::Agy,
+            harness: Harness::Agy { .. },
         } => {
             let r = hippo::connect::agy::disconnect()?;
             out.done(json!(r), || portable_disconnected("agy", &r));

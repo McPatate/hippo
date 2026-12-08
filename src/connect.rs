@@ -80,6 +80,9 @@ pub struct HarnessReport {
     pub instructions: String,
     pub session_start: String,
     pub skill: String,
+    /// Empty for a harness whose status line hippo doesn't set this way.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub statusline: String,
 }
 
 #[derive(Debug, Default, serde::Serialize)]
@@ -431,7 +434,19 @@ pub(crate) fn remove_managed(path: &Path, harness: &str) -> Result<String> {
     Ok("removed".into())
 }
 
-fn is_ours(cmd: &str) -> bool {
+/// `hippo statusline`, after the user's own status line command if they had one.
+pub(crate) fn statusline_command(pixel: bool, wrapped: Option<&str>) -> String {
+    let mut cmd = format!("{} statusline", exe());
+    if pixel {
+        cmd = format!("HIPPO_PIXEL=1 {cmd}");
+    }
+    if let Some(w) = wrapped {
+        cmd += &format!(" --wrap {}", sh_quote(w));
+    }
+    cmd
+}
+
+pub(crate) fn is_ours(cmd: &str) -> bool {
     cmd.contains("hippo statusline") || cmd.contains(&format!("{} statusline", exe()))
 }
 
@@ -460,13 +475,7 @@ fn connect_statusline(pixel: bool) -> Result<String> {
         }
         None => None,
     };
-    let mut cmd = format!("{} statusline", exe());
-    if pixel {
-        cmd = format!("HIPPO_PIXEL=1 {cmd}");
-    }
-    if let Some(w) = &wrapped {
-        cmd += &format!(" --wrap {}", sh_quote(w));
-    }
+    let cmd = statusline_command(pixel, wrapped.as_deref());
     let mut line =
         json!({"type": "command", "command": cmd, "refreshInterval": if pixel { 1 } else { 2 }});
     if let Some(p) = existing.as_ref().and_then(|e| e.get("padding")) {
