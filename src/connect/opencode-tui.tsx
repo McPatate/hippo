@@ -61,11 +61,12 @@ export default Plugin.define({
       </text>
     )
     if (PIXEL) {
-      // After the footer's hints, never shrunk or wrapped: appended inside it, the rows were squeezed.
+      // Left under the prompt, before the footer's hints, never shrunk or wrapped: appended inside
+      // the footer, the rows were squeezed.
       context.ui.slot({
-        after: "prompt.footer",
+        before: "prompt.footer",
         render: () => (
-          <box flexDirection="column" flexShrink={0} paddingLeft={2}>
+          <box flexDirection="column" flexShrink={0}>
             <For each={lines()}>{row}</For>
           </box>
         ),
