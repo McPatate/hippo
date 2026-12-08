@@ -22,7 +22,8 @@ There are plenty of memory tools for AI agents. hippo is built around one promis
 - **You approve what agents remember.** Agent writes are drafts until you review the diff, and every memory says who wrote it and when. Ask your agent for 🧹 cleanup (the `cleanup` prompt) to merge duplicates and fix stale notes together.
 - **Works with Claude Code's own memory.** Each session starts with the memory index for its project (also after a compaction), and what Claude's auto memory writes is collected into hippo as drafts. Claude's files then follow what you approve: rejected, edited and forgotten memories are updated there too.
 - **Memories come to the agent.** Give a memory `triggers` (a hostname, a path, a command) and hippo hands it to the agent when a tool call or your prompt matches, once per session, instead of hoping the agent thinks of looking. Only memories you approved are pushed.
-- **Any agent, no lock-in.** Claude, ChatGPT, local models: agents are replaceable clients over MCP.
+- **One memory for every project.** A session's index lists the memories of its project and the global ones; the rest stay one search away. A project says where a memory is listed, not who may read it: only `private` keeps a memory from agents.
+- **Any agent, no lock-in.** Claude, ChatGPT, local models: agents are replaceable clients over MCP. Claude Code, pi and the Antigravity CLI (`agy`) each connect with one command, index and triggers included.
 - **One small binary** (plus `git`). No runtime, no dependency tree pulled at install time.
 
 ## Your key
