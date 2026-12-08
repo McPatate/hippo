@@ -3,7 +3,8 @@
 //! Every harness gets the same things, each in the harness's own way: the MCP server, the memory
 //! instructions, the index at session start, memories pushed when a tool call or prompt matches,
 //! the review skill, and the pixel buddy, redrawn every second where the harness can redraw on a
-//! timer (agy only redraws when the agent's state changes). A new connector isn't done without them.
+//! timer (agy 1.5.26 only redraws when the agent's state changes). A new connector isn't done
+//! without them.
 //!
 //! Claude Code is here; the pi, agy and OpenCode connectors live in submodules and reuse the
 //! same instructions and skill. Everything is reversible with `hippo disconnect <harness>`.

@@ -97,6 +97,9 @@ fn ours(line: Option<&Value>) -> bool {
 }
 
 /// The buddy below agy's own status line, or after the user's command if they set one.
+///
+/// As of agy 1.5.26 the buddy only changes frame when the agent's state changes: `statusLine` has
+/// no refresh interval, and an idle TUI doesn't rerun the command (measured over 25 s).
 fn connect_statusline(pixel: bool) -> Result<String> {
     let mut settings = load_settings()?;
     let obj = settings
