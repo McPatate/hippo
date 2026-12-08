@@ -229,8 +229,31 @@ impl Seen {
         }
     }
 
+    /// Keep text for the session's next hook that can give it to the model (this one can't).
+    pub fn hold(&self, text: &str) {
+        let _ = std::fs::create_dir_all(self.path.parent().unwrap());
+        if let Ok(mut f) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(self.held())
+        {
+            let _ = f.write_all(format!("{text}\n\n").as_bytes());
+        }
+    }
+
+    pub fn take_held(&self) -> Option<String> {
+        let text = std::fs::read_to_string(self.held()).ok()?;
+        let _ = std::fs::remove_file(self.held());
+        Some(text.trim_end().to_string()).filter(|t| !t.is_empty())
+    }
+
+    fn held(&self) -> PathBuf {
+        self.path.with_extension("held")
+    }
+
     /// The session's context was compacted or cleared: what it got is gone.
     pub fn forget(self) {
+        let _ = std::fs::remove_file(self.held());
         let _ = std::fs::remove_file(&self.path);
     }
 }

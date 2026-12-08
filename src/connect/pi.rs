@@ -6,7 +6,6 @@ use serde_json::{Value, json};
 use std::path::PathBuf;
 
 const EXTENSION: &str = include_str!("pi-extension.ts");
-const SKILL: &str = include_str!("pi-skill.md");
 
 fn pi_dir() -> PathBuf {
     if let Ok(d) = std::env::var("PI_CODING_AGENT_DIR") {
@@ -140,15 +139,6 @@ fn extension(pixel: bool) -> String {
         .replace("__HIPPO_PIXEL__", if pixel { "true" } else { "false" })
 }
 
-/// Claude Code's skill with pi's own way to decide: the survey is the same everywhere.
-pub fn skill() -> String {
-    let (start, end) = (
-        super::SKILL.find("### 1. ").expect("survey heading"),
-        super::SKILL.find("### 2. ").expect("decide heading"),
-    );
-    SKILL.replace("{{survey}}", &super::SKILL[start..end])
-}
-
 pub fn available() -> bool {
     super::command_available("pi")
 }
@@ -168,8 +158,12 @@ pub fn connect(pixel: bool) -> Result<HarnessReport> {
             false,
         )?,
         session_start: super::install_managed(&extension_path(), &extension(pixel), "pi")?,
-        skill: super::install_skill(&skill_path(), &skill(), "/skill:hippo review")
-            .unwrap_or_else(|e| format!("failed: {e:#}")),
+        skill: super::install_skill(
+            &skill_path(),
+            &super::chat_skill("pi", "/skill:hippo review"),
+            "/skill:hippo review",
+        )
+        .unwrap_or_else(|e| format!("failed: {e:#}")),
     })
 }
 

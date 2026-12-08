@@ -1,9 +1,10 @@
 //! Wire hippo into an agent harness (and back out).
 //!
 //! Claude Code gets MCP, instructions, session hooks, a status line and a skill. The pi
-//! connector lives in a submodule and reuses the same managed files and skill.
+//! and agy connectors live in submodules and reuse the same instructions and skill.
 //! Everything is reversible with `hippo disconnect <harness>`.
 
+pub mod agy;
 pub mod pi;
 
 use anyhow::{Context, Result, bail};
@@ -24,6 +25,7 @@ pub(crate) fn instructions(harness: &str) -> String {
             "- Your own auto memory is collected into hippo at each session start (as drafts the user reviews), so other agents and machines get it too.\n",
             "/hippo review",
         ),
+        "agy" => ("", "/hippo review"),
         _ => ("", "/skill:hippo review"),
     };
     format!(
@@ -68,7 +70,7 @@ pub(crate) fn exe() -> String {
         .unwrap_or_else(|| "hippo".into())
 }
 
-fn sh_quote(s: &str) -> String {
+pub(crate) fn sh_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', r"'\''"))
 }
 
@@ -320,6 +322,34 @@ fn disconnect_hooks() -> Result<String> {
 }
 
 pub(crate) const SKILL: &str = include_str!("skill.md");
+
+const CHAT_SKILL: &str = include_str!("connect/chat-skill.md");
+
+/// Claude Code's skill for a harness without its question tool: the survey is the same, the user
+/// decides in the chat.
+pub(crate) fn chat_skill(harness: &str, invocation: &str) -> String {
+    let (start, end) = (
+        SKILL.find("### 1. ").expect("survey heading"),
+        SKILL.find("### 2. ").expect("decide heading"),
+    );
+    // agy says it can show dialogs; pi has none.
+    let dialog = match harness {
+        "agy" => {
+            "If agy shows hippo's own dialog when you propose changes, the user confirms there. \
+             If it doesn't, what you propose is saved as drafts, and the user approves them with \
+             `hippo review` in a terminal."
+        }
+        _ => {
+            "pi can't show hippo's own dialog, so nothing you propose is applied here: it is saved \
+             as drafts, and the user approves them with `hippo review` in a terminal."
+        }
+    };
+    CHAT_SKILL
+        .replace("{{survey}}", &SKILL[start..end])
+        .replace("{{dialog}}", dialog)
+        .replace("{{harness}}", harness)
+        .replace("{{invocation}}", invocation)
+}
 
 fn skill_path() -> PathBuf {
     claude_dir().join("skills/hippo/SKILL.md")

@@ -1,6 +1,6 @@
 ---
 name: hippo
-description: The user's hippo memory. `/skill:hippo review` goes through pending memory changes and tidies the memory with the user (merge, split, rename, rescope, retire), deciding everything in pi. Use when the user asks to review, tidy, clean up or reorganize their memory.
+description: The user's hippo memory. `{{invocation}}` goes through pending memory changes and tidies the memory with the user (merge, split, rename, rescope, retire), deciding everything in {{harness}}. Use when the user asks to review, tidy, clean up or reorganize their memory.
 argument-hint: review
 ---
 
@@ -10,9 +10,7 @@ What follows the skill is what the user asked for. Today that is `review` (or no
 
 ## `review`: the smart review
 
-The user decides every change; you prepare them. pi can't show hippo's own dialog, so nothing you
-propose is applied here: it is saved as drafts, and the user approves them with `hippo review` in a
-terminal.
+The user decides every change; you prepare them. {{dialog}}
 
 {{survey}}### 2. Decide with the user
 

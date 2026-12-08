@@ -318,6 +318,44 @@ fn a_matching_tool_call_gets_the_memory_once_per_session() {
         .contains("pushed   laptop-access (matched `oryx`)")
     );
 
+    // agy's tool hooks can't speak to the model: the memory waits for the next model call.
+    let agy = |event: &str, more: serde_json::Value| {
+        let mut hook = serde_json::json!({"cwd": tmp.path(), "conversationId": "eeeeeeee-5", "hookEventName": event});
+        hook.as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        run(&["match", "--agy"], hook)
+    };
+    let injected = |out: &str| {
+        let out: serde_json::Value = serde_json::from_str(out).unwrap();
+        out["injectSteps"][0]["systemMessage"]["systemMessage"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    let call = |name: &str, args: serde_json::Value| serde_json::json!({"toolCall": {"name": name, "args": args}});
+    let turn =
+        |n: u32| serde_json::json!({"invocationNum": n, "lastUserInput": "check the laptop"});
+    assert_eq!(agy("PreInvocation", turn(0)), "");
+    let own = serde_json::json!({"ServerName": "hippo_hippo", "ToolName": "remember", "Arguments": {"content": "ssh pop-os"}});
+    assert_eq!(agy("PreToolUse", call("call_mcp_tool", own)), "");
+    assert_eq!(
+        agy("PreInvocation", turn(1)),
+        "",
+        "hippo's own tools bring nothing up"
+    );
+    let ssh = call(
+        "run_command",
+        serde_json::json!({"CommandLine": "ssh pop-os uptime"}),
+    );
+    assert_eq!(agy("PreToolUse", ssh.clone()), "");
+    assert!(injected(&agy("PreInvocation", turn(1))).contains("`laptop-access` applies here"));
+    assert_eq!(agy("PreInvocation", turn(2)), "", "given once");
+    assert_eq!(agy("PreToolUse", ssh), "");
+    assert_eq!(agy("PreInvocation", turn(3)), "", "once per session");
+    let start = serde_json::json!({"cwd": tmp.path(), "conversationId": "eeeeeeee-5", "hookEventName": "SessionStart"});
+    assert!(injected(&run(&["context", "--agy"], start)).contains("- laptop-access [reference]"));
+
     let prompt = serde_json::json!({"cwd": tmp.path(), "session_id": "cccccccc-3", "hook_event_name": "UserPromptSubmit", "prompt": "copy it to aq_spark"});
     let out: serde_json::Value =
         serde_json::from_str(&run(&["match", "--claude"], prompt)).unwrap();
@@ -328,7 +366,7 @@ fn a_matching_tool_call_gets_the_memory_once_per_session() {
     let log = std::fs::read_to_string(v.root.join(".hippo/log.jsonl")).unwrap();
     assert_eq!(
         log.lines().filter(|l| l.contains("\"pushed\":")).count(),
-        4,
+        5,
         "{log}"
     );
     assert!(

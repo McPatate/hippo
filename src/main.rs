@@ -162,12 +162,18 @@ enum Cmd {
         /// First collect what Claude Code's auto memory wrote since (as drafts to review)
         #[arg(long)]
         claude: bool,
+        /// Read and answer in agy's hook format
+        #[arg(long, conflicts_with = "claude")]
+        agy: bool,
     },
     /// Memories to push to an agent for what it is doing (a harness hook's JSON on stdin: a tool call or a prompt)
     Match {
         /// Answer in Claude Code's hook format
         #[arg(long)]
         claude: bool,
+        /// Read and answer in agy's hook format
+        #[arg(long, conflicts_with = "claude")]
+        agy: bool,
         /// Try a command, path or prompt by hand: which memories would it bring up here?
         text: Option<String>,
     },
@@ -191,7 +197,7 @@ enum Cmd {
     },
     /// Update hippo to the latest release (prebuilt binary)
     Update,
-    /// Run the MCP server on stdio (Claude Code, pi, ChatGPT desktop, Cursor…)
+    /// Run the MCP server on stdio (Claude Code, pi, agy, ChatGPT desktop, Cursor…)
     Mcp,
     /// Show backup storage usage (pruning: human-only, not implemented yet)
     Compact {
@@ -220,6 +226,8 @@ enum Harness {
         #[arg(long)]
         no_pixel: bool,
     },
+    /// Antigravity CLI (a `hippo` plugin: MCP + rules + session context and triggered memories + skill)
+    Agy,
 }
 
 #[derive(Subcommand)]
@@ -767,7 +775,26 @@ async fn cmd_init(
             pi_connected = true;
         }
     }
-    let any_connected = connected.is_some() || hippo::connect::mcp_connected() || pi_connected;
+    let mut agy_connected = hippo::connect::agy::connected();
+    if hippo::connect::agy::available() {
+        if agy_connected {
+            out.say(format!("  {} agy already connected", green("✓")));
+        } else if (interactive || yes)
+            && ask("Connect agy? (memory tools, instructions, session context)")?
+        {
+            let r = hippo::connect::agy::connect()?;
+            out.say(format!(
+                "  {} agy connected: MCP {} · instructions {} · context {}",
+                green("✓"),
+                r.mcp,
+                r.instructions,
+                r.session_start
+            ));
+            agy_connected = true;
+        }
+    }
+    let any_connected =
+        connected.is_some() || hippo::connect::mcp_connected() || pi_connected || agy_connected;
     let mut imported = None;
     let from = hippo::import::default_claude_dir();
     if from.is_dir() {
@@ -797,7 +824,7 @@ async fn cmd_init(
         json!({
             "vault": path, "outcome": outcome, "key": kp, "key_created": key_created,
             "remote": vault.config.remote.as_ref().map(|r| r.display()), "first_backup": first_backup,
-            "claude": connected, "pi": pi_connected,
+            "claude": connected, "pi": pi_connected, "agy": agy_connected,
             "imported": imported.as_ref().map(|r| json!({"new": r.new, "updated": r.updated})),
         }),
         || {
@@ -805,7 +832,7 @@ async fn cmd_init(
             let next = if any_connected {
                 "Restart the connected agent to load hippo, then ask it to remember something."
             } else {
-                "Connect an agent: `hippo connect claude` or `hippo connect pi`"
+                "Connect an agent: `hippo connect claude`, `hippo connect pi` or `hippo connect agy`"
             };
             // Fresh keys get the full warning above; otherwise a short nudge, every time.
             let nudge = if key_created { String::new() } else { format!("  🔑 {}\n", yellow(&format!("Don't forget to safekeep your key: {} (`hippo key`)", pretty_path(&kp)))) };
@@ -930,14 +957,17 @@ async fn run(cli: &Cli, out: &Out) -> Result<()> {
             }
             Ok(())
         }
-        Cmd::Context { claude } => {
+        Cmd::Context { claude, agy } => {
             // Hook input on stdin: the session's working folder. Never fail a session start.
             let mut input = Vec::new();
             if !std::io::stdin().is_terminal() {
                 let _ = std::io::stdin().read_to_end(&mut input);
             }
             let t = std::time::Instant::now();
-            let hook = serde_json::from_slice::<Value>(&input).unwrap_or_default();
+            let mut hook = serde_json::from_slice::<Value>(&input).unwrap_or_default();
+            if *agy {
+                hook = hippo::connect::agy::hook(&hook);
+            }
             let cwd = hook["cwd"]
                 .as_str()
                 .map(PathBuf::from)
@@ -1009,34 +1039,43 @@ async fn run(cli: &Cli, out: &Out) -> Result<()> {
                 d["names"] = json!(names);
             }
             hippo::log::record(&v.root, "context", d);
-            print!("{idx}");
+            let mut text = idx;
             if pending > 0 {
                 let review = if hook["harness"] == "pi" {
                     "/skill:hippo review"
                 } else {
                     "/hippo review"
                 };
-                println!(
-                    "🦛 {pending} change(s) to the memory wait for the user's decision: suggest `{review}` when it fits."
+                text += &format!(
+                    "🦛 {pending} change(s) to the memory wait for the user's decision: suggest `{review}` when it fits.\n"
                 );
+            }
+            if !*agy {
+                print!("{text}");
+            } else if !text.is_empty() {
+                println!("{}", hippo::connect::agy::inject(text.trim_end()));
             }
             Ok(())
         }
-        Cmd::Match { claude, text } => {
+        Cmd::Match { claude, agy, text } => {
             // Runs before every tool call: never fail one, and say nothing when nothing matches.
             let mut input = Vec::new();
             if text.is_none() && !std::io::stdin().is_terminal() {
                 let _ = std::io::stdin().read_to_end(&mut input);
             }
             let t = std::time::Instant::now();
-            let hook = match text {
+            let mut hook = match text {
                 Some(text) => json!({"prompt": text, "tool_input": {"text": text}}),
                 None => serde_json::from_slice::<Value>(&input).unwrap_or_default(),
             };
-            if hook["tool_name"]
-                .as_str()
-                .is_some_and(|n| n.starts_with("mcp__hippo__"))
-            {
+            if *agy {
+                hook = hippo::connect::agy::hook(&hook);
+            }
+            let tool = hook["tool_name"].as_str();
+            // agy names a plugin's server `<plugin>_<server>`.
+            if tool.is_some_and(|n| {
+                n.starts_with("mcp__hippo__") || n.starts_with("mcp__hippo_hippo__")
+            }) {
                 return Ok(());
             }
             let cwd = hook["cwd"]
@@ -1064,10 +1103,18 @@ async fn run(cli: &Cli, out: &Out) -> Result<()> {
             }
             let session = hook["session_id"].as_str().unwrap_or_default();
             let mut seen = hippo::trigger::Seen::load(&v, session);
-            let push = hippo::trigger::push(&eligible, &hook, &seen);
-            if push.is_empty() {
+            // agy: what its tool calls brought up waits for the next model call.
+            let held = (*agy && tool.is_none()).then(|| seen.take_held()).flatten();
+            let deliver = |text: &str| println!("{}", hippo::connect::agy::inject(text));
+            let push = (tool.is_some() || hook["prompt"].is_string())
+                .then(|| hippo::trigger::push(&eligible, &hook, &seen))
+                .filter(|p| !p.is_empty());
+            let Some(push) = push else {
+                if let Some(held) = held {
+                    deliver(&held);
+                }
                 return Ok(());
-            }
+            };
             seen.add(&push);
             let (session, project) = (session.get(..8).unwrap_or(session), scope.keys.join("+"));
             for (m, matched) in &push.memories {
@@ -1085,7 +1132,12 @@ async fn run(cli: &Cli, out: &Out) -> Result<()> {
                     json!({"names": names, "shared": "descriptions", "ms": t.elapsed().as_millis(), "project": project, "session": session}),
                 );
             }
-            if *claude {
+            if *agy && tool.is_some() {
+                seen.hold(&push.render());
+            } else if *agy {
+                let held = held.map(|h| h + "\n\n").unwrap_or_default();
+                deliver(&format!("{held}{}", push.render()));
+            } else if *claude {
                 let event =
                     hook["hook_event_name"]
                         .as_str()
@@ -1144,6 +1196,20 @@ async fn run(cli: &Cli, out: &Out) -> Result<()> {
         } => {
             let r = hippo::connect::pi::disconnect()?;
             out.done(json!(r), || portable_disconnected("pi", &r));
+            Ok(())
+        }
+        Cmd::Connect {
+            harness: Harness::Agy,
+        } => {
+            let r = hippo::connect::agy::connect()?;
+            out.done(json!(r), || portable_connected("agy", &r));
+            Ok(())
+        }
+        Cmd::Disconnect {
+            harness: Harness::Agy,
+        } => {
+            let r = hippo::connect::agy::disconnect()?;
+            out.done(json!(r), || portable_disconnected("agy", &r));
             Ok(())
         }
         Cmd::Buddy { name, color } => {
