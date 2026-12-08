@@ -56,22 +56,22 @@ export default Plugin.define({
     timer.unref?.()
     const muted = context.theme.text.muted
     const row = (line: Span[]) => (
-      <text fg={muted}>
+      <text fg={muted} wrapMode="none">
         <For each={line}>{(s) => <span style={{ fg: s.fg ?? (s.dim ? muted : undefined), bg: s.bg }}>{s.text}</span>}</For>
       </text>
     )
     if (PIXEL) {
-      const render = () => (
-        <box flexDirection="column">
-          <For each={lines()}>{row}</For>
-        </box>
-      )
-      context.ui.slot({ append: "home.footer", render })
-      context.ui.slot({ append: "prompt.footer", render })
+      // Its own rows under the prompt: inside the footer row it is squeezed and wraps.
+      context.ui.slot({
+        after: "prompt.footer",
+        render: () => (
+          <box flexDirection="column" flexShrink={0} paddingLeft={2}>
+            <For each={lines()}>{row}</For>
+          </box>
+        ),
+      })
     } else {
-      const render = () => row(lines()[0])
-      context.ui.slot({ append: "home.footer.status", render })
-      context.ui.slot({ append: "prompt.footer.status", render })
+      context.ui.slot({ append: "prompt.footer.status", render: () => row(lines()[0]) })
     }
     return () => clearInterval(timer)
   },
