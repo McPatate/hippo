@@ -179,8 +179,11 @@ enum Cmd {
     },
     /// Connect hippo to an agent harness (MCP + memory instructions + optional status line)
     Connect {
+        /// Which harnesses hippo can connect, and whether each is connected (changes nothing)
+        #[arg(long)]
+        list: bool,
         #[command(subcommand)]
-        harness: Harness,
+        harness: Option<Harness>,
     },
     /// Undo `hippo connect` (restores anything it changed)
     Disconnect {
@@ -1155,13 +1158,36 @@ async fn run(cli: &Cli, out: &Out) -> Result<()> {
             }
             Ok(())
         }
+        Cmd::Connect { list: true, .. } => {
+            let harnesses = [
+                ("claude", hippo::connect::claude_connected()),
+                ("pi", hippo::connect::pi::mcp_connected()),
+                ("agy", hippo::connect::agy::connected()),
+            ];
+            out.done(
+                json!({"harnesses": harnesses.iter().map(|(h, c)| json!({"harness": h, "connected": c})).collect::<Vec<_>>()}),
+                || {
+                    let line = |(h, c): &(&str, bool)| {
+                        format!("{h:<8}{}", if *c { "connected" } else { "not connected" })
+                    };
+                    harnesses.iter().map(line).collect::<Vec<_>>().join("\n")
+                },
+            );
+            Ok(())
+        }
+        Cmd::Connect { harness: None, .. } => {
+            bail!(
+                "which harness?\n  → `hippo connect claude`, `pi` or `agy`; `hippo connect --list` shows their state"
+            )
+        }
         Cmd::Connect {
             harness:
-                Harness::Claude {
+                Some(Harness::Claude {
                     no_statusline,
                     no_pixel,
                     ..
-                },
+                }),
+            ..
         } => {
             let r = hippo::connect::connect_claude(!*no_statusline, !*no_pixel)?;
             out.done(json!(r), || {
@@ -1185,7 +1211,8 @@ async fn run(cli: &Cli, out: &Out) -> Result<()> {
             Ok(())
         }
         Cmd::Connect {
-            harness: Harness::Pi { no_pixel },
+            harness: Some(Harness::Pi { no_pixel }),
+            ..
         } => {
             let r = hippo::connect::pi::connect(!*no_pixel)?;
             out.done(json!(r), || portable_connected("pi", &r));
@@ -1199,7 +1226,8 @@ async fn run(cli: &Cli, out: &Out) -> Result<()> {
             Ok(())
         }
         Cmd::Connect {
-            harness: Harness::Agy,
+            harness: Some(Harness::Agy),
+            ..
         } => {
             let r = hippo::connect::agy::connect()?;
             out.done(json!(r), || portable_connected("agy", &r));

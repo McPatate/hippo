@@ -47,6 +47,7 @@ There are plenty of memory tools for AI agents. hippo is built around one promis
 | `hippo connect claude [--no-pixel]` · `hippo disconnect claude` | MCP + memory instructions + hooks (memory index at session start, triggered memories) + status line with your hippo buddy (wraps yours) + a `/hippo` skill: `/hippo review` goes through pending changes and tidies your memory with you, decided in Claude Code; fully reversible |
 | `hippo connect pi [--no-pixel]` · `hippo disconnect pi` | User-scope MCP + `AGENTS.md` + memory index on startup/compaction + triggered memories + your hippo buddy below the editor + `/skill:hippo review`; fully reversible |
 | `hippo connect agy` · `hippo disconnect agy` | Antigravity CLI: one `hippo` plugin in `~/.gemini/config/plugins/` with MCP + rules + memory index at session start + triggered memories + `/hippo review`; fully reversible |
+| `hippo connect --list` | which harnesses hippo can connect and whether each is connected (changes nothing; JSON with `--agent`) |
 | `hippo import claude-code [--dry-run]` | import Claude Code memories (re-runnable, read-only on the source) |
 | `hippo statusline [--wrap '<cmd>']` | `🦛 remembered prefers-rust 3s ago · ✓ backed up #12 · 73 memories` |
 | `hippo buddy [--name …] [--color …]` | meet your hippo (it lives in the status line) |

@@ -258,6 +258,15 @@ fn is_our_hook(h: &Value) -> bool {
         .is_some_and(|hs| hs.iter().any(|c| c["command"].as_str().is_some_and(ours)))
 }
 
+/// Are hippo's hooks in Claude Code's settings? Read from the file: no `claude` process.
+pub fn claude_connected() -> bool {
+    load_settings().is_ok_and(|s| {
+        s["hooks"]["SessionStart"]
+            .as_array()
+            .is_some_and(|l| l.iter().any(is_our_hook))
+    })
+}
+
 fn connect_hooks() -> Result<String> {
     let mut settings = load_settings()?;
     let obj = settings

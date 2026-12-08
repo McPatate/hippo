@@ -55,8 +55,10 @@ fn connect_and_disconnect_round_trip() {
         );
     }
 
+    assert!(!hippo::connect::claude_connected());
     let r = hippo::connect::connect_claude(true, false).unwrap();
     assert!(r.mcp.starts_with("added"), "{}", r.mcp);
+    assert!(hippo::connect::claude_connected());
     assert!(read(&calls).contains("mcp add -s user hippo --"));
     let md = read(&claude.join("CLAUDE.md"));
     assert!(
@@ -151,6 +153,7 @@ fn connect_and_disconnect_round_trip() {
 
     // Disconnect restores everything exactly.
     let r = hippo::connect::disconnect_claude().unwrap();
+    assert!(!hippo::connect::claude_connected());
     assert!(r.mcp.starts_with("removed"), "{}", r.mcp);
     assert_eq!(read(&claude.join("CLAUDE.md")), "# Mine\n\nKeep this.\n");
     let s: serde_json::Value = serde_json::from_str(&read(&claude.join("settings.json"))).unwrap();
