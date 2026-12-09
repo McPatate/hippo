@@ -51,7 +51,7 @@ There are plenty of memory tools for AI agents. hippo is built around one promis
 | `hippo connect opencode [--no-pixel]` · `hippo disconnect opencode` | OpenCode: one `hippo` plugin in `~/.config/opencode/plugins/` that registers the MCP server and gives each session its instructions, memory index and triggered memories, your hippo buddy in the TUI footer, and `/hippo review`; fully reversible |
 | `hippo connect --list` | which harnesses hippo can connect and whether each is connected (changes nothing; JSON with `--agent`) |
 | `hippo import claude-code [--dry-run]` | import Claude Code memories (re-runnable, read-only on the source) |
-| `hippo statusline [--wrap '<cmd>']` | `🦛 remembered prefers-rust 3s ago · ✓ backed up #12 · 73 memories` |
+| `hippo statusline [--wrap '<cmd>']` | `🦛 remembered prefers-rust 3s ago · ✓ backed up · 73 memories` |
 | `hippo buddy [--name …] [--color …]` | meet your hippo (it lives in the status line) |
 | `hippo scan` · `hippo log` | secret scan (offline) · recent actions |
 | `hippo mcp` | MCP server for agents |

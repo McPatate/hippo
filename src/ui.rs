@@ -78,7 +78,7 @@ pub fn status_text(vault: &Vault, s: &Status, colored: bool) -> String {
                 } else {
                     "33"
                 },
-                &format!("● uploaded  #{} · {}", st.uploaded_seq, ago(t))
+                &format!("● uploaded  {}", ago(t))
             )
         )),
     }
@@ -86,14 +86,7 @@ pub fn status_text(vault: &Vault, s: &Status, colored: bool) -> String {
         match st.verified_at {
             Some(t) => out.push_str(&format!(
                 "  {}\n",
-                c(
-                    "32",
-                    &format!(
-                        "● verified  #{} · {} ✓ recoverable",
-                        st.verified_seq,
-                        ago(t)
-                    )
-                )
+                c("32", &format!("● verified  {} ✓ recoverable", ago(t)))
             )),
             None if from_others => out.push_str(&format!(
                 "  {}\n",
@@ -111,13 +104,7 @@ pub fn status_text(vault: &Vault, s: &Status, colored: bool) -> String {
     if let Some(p) = &st.pending {
         out.push_str(&format!(
             "  {}\n",
-            c(
-                "33",
-                &format!(
-                    "↻ backup #{} interrupted — will resume on next backup",
-                    p.seq
-                )
-            )
+            c("33", "↻ backup interrupted — will resume on next backup")
         ));
     }
     if let Some(e) = &st.last_error {

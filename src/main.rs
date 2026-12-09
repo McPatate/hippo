@@ -741,9 +741,8 @@ async fn cmd_init(
                     let r = backup::backup(&vault, &key, &Remote::open(&rc)?).await?;
                     first_backup = r.seq;
                     out.say(format!(
-                        "  {} first backup verified (#{}) in {}",
+                        "  {} first backup verified in {}",
                         green("✓"),
-                        r.seq.unwrap_or(0),
                         rc.display()
                     ));
                 }
@@ -1790,7 +1789,7 @@ async fn run(cli: &Cli, out: &Out) -> Result<()> {
             let r = backup::backup(&v, &key, &remote).await?;
             let secs = t.elapsed().as_secs_f64();
             out.done(json!({"seq": r.seq, "bytes": r.bytes, "resumed": r.resumed, "seconds": secs, "verified": true}), || match r.seq {
-                Some(seq) => format!("{} backup #{seq} uploaded and verified ({} bytes, {secs:.1}s)", green("✓"), r.bytes),
+                Some(_) => format!("{} backup uploaded and verified ({} bytes, {secs:.1}s)", green("✓"), r.bytes),
                 None if r.resumed => format!("{} resumed and verified the interrupted backup", green("✓")),
                 None => format!("{} already backed up", green("✓")),
             });
@@ -1829,8 +1828,8 @@ async fn run(cli: &Cli, out: &Out) -> Result<()> {
                             s += &format!("  Pre-merge diff kept at {}\n", pretty_path(t));
                         }
                     }
-                    if let Some(seq) = b.as_ref().and_then(|b| b.seq) {
-                        s += &format!("{} backup #{seq} verified\n", green("✓"));
+                    if b.as_ref().is_some_and(|b| b.seq.is_some()) {
+                        s += &format!("{} backup verified\n", green("✓"));
                     }
                     if s.is_empty() {
                         s = format!("{} up to date", green("✓"));
@@ -1980,7 +1979,7 @@ async fn run(cli: &Cli, out: &Out) -> Result<()> {
                         String::new()
                     },
                     r.backup_seq
-                        .map(|n| format!(" · backup #{n} verified"))
+                        .map(|_| " · backup verified".to_string())
                         .unwrap_or_default()
                 );
                 s

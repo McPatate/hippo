@@ -1579,11 +1579,7 @@ impl HippoServer {
         let vault = self.vault()?;
         let s = backup::status(&vault).map_err(err)?;
         let receipt = match s.state.verified_at {
-            Some(t) => format!(
-                "status · last verified backup #{} {}",
-                s.state.verified_seq,
-                crate::util::ago(t)
-            ),
+            Some(t) => format!("status · last verified backup {}", crate::util::ago(t)),
             None => "status · no verified backup yet".into(),
         };
         self.reply(&vault, receipt, crate::ui::status_text(&vault, &s, false))
