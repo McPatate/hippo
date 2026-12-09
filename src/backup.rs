@@ -11,6 +11,7 @@
 
 use crate::config::{RemoteConfig, VaultConfig};
 use crate::crypto::Key;
+use crate::memory::Memory;
 use crate::remote::{ROOT, Remote};
 use crate::state::{Pending, State};
 use crate::util::{atomic_write, now, random_hex, sha256_hex};
@@ -591,6 +592,8 @@ pub struct SyncReport {
     pub fetched: Vec<(String, usize)>,
     pub merged: Vec<String>,
     pub conflicts: Vec<String>,
+    /// Memories both devices edited: the newer version is in use, the other waits for review.
+    pub parked: Vec<String>,
     pub trace: Option<PathBuf>,
 }
 
@@ -681,6 +684,16 @@ pub async fn sync(vault: &Vault, key: &Key, remote: &Remote) -> Result<SyncRepor
         if out.success {
             report.merged.push(device.clone());
             record_merge(vault, device, &ours);
+        } else if let Some(parked) = park_conflicts(vault)? {
+            vault.git.run(["commit", "-q", "--no-edit"])?;
+            report.merged.push(device.clone());
+            crate::log::record(
+                &vault.root,
+                "conflict-parked",
+                serde_json::json!({"device": device, "memories": &parked}),
+            );
+            report.parked.extend(parked);
+            record_merge(vault, device, &ours);
         } else {
             report.conflicts = vault.git.conflicted_paths()?;
             crate::log::record(
@@ -696,6 +709,63 @@ pub async fn sync(vault: &Vault, key: &Key, remote: &Remote) -> Result<SyncRepor
         }
     }
     Ok(report)
+}
+
+/// Settle a merge where both devices edited the same memories, without asking anybody: the newer
+/// version stays in use and the other one is kept beside it as a draft for `hippo review`.
+/// Both devices pick the same way, so they end up with the same files.
+/// `None` (nothing touched) when a conflicted file is not a memory.
+fn park_conflicts(vault: &Vault) -> Result<Option<Vec<String>>> {
+    let paths = vault.git.conflicted_paths()?;
+    let stem = |rel: &str| {
+        rel.strip_prefix("memories/")
+            .and_then(|f| f.strip_suffix(".md"))
+            .filter(|s| !s.contains('/'))
+            .map(str::to_string)
+    };
+    if paths.is_empty() || paths.iter().any(|p| stem(p).is_none()) {
+        return Ok(None);
+    }
+    let mut parked = vec![];
+    for rel in &paths {
+        let name = stem(rel).unwrap();
+        let side = |n: u8| -> Result<Option<String>> {
+            let out = vault.git.try_run(["show", &format!(":{n}:{rel}")])?;
+            Ok(out.success.then_some(out.stdout))
+        };
+        let (kept, other) = match (side(2)?, side(3)?) {
+            (Some(a), Some(b)) => {
+                let key = |t: &String| (Memory::parse(&name, t).updated(), t.clone());
+                if key(&a) >= key(&b) {
+                    (a, Some(b))
+                } else {
+                    (b, Some(a))
+                }
+            }
+            // Edited on one device, removed on the other: the edit stays.
+            (Some(x), None) | (None, Some(x)) => (x, None),
+            (None, None) => bail!("{rel} is in conflict but neither device has it"),
+        };
+        atomic_write(&vault.root.join(rel), kept.as_bytes())?;
+        vault.git.run(["add", "--", rel])?;
+        let kept = Memory::parse(&name, &kept);
+        // A handoff is working state: the newer one replaces the other.
+        if let Some(mut other) = other.map(|t| Memory::parse(&name, &t))
+            && kept.kind != "handoff"
+            && !kept.same_content(&other)
+        {
+            other.name = format!(
+                "{name}-conflict-{}",
+                &sha256_hex(other.render().as_bytes())[..4]
+            );
+            other.extra.insert("status".into(), "draft".into());
+            other.extra.insert("conflict".into(), name.clone());
+            let path = vault.write_memory(&other)?;
+            vault.git.run(["add", "--", &vault.rel(&path)])?;
+        }
+        parked.push(name);
+    }
+    Ok(Some(parked))
 }
 
 /// Log a merge with the last save it brought in, so this device shows it like the one that made it.

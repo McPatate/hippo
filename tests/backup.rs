@@ -405,7 +405,7 @@ async fn a_merged_save_shows_like_on_the_device_that_made_it() {
 }
 
 #[tokio::test]
-async fn conflicting_edits_are_preserved_and_traced() {
+async fn conflicting_edits_wait_for_review_and_block_nothing() {
     let e = env();
     let a = e.vault("a");
     a.remember(&mem("tone", "Be concise.")).unwrap();
@@ -415,34 +415,78 @@ async fn conflicting_edits_are_preserved_and_traced() {
     b.remember(&mem("tone", "Be concise and friendly."))
         .unwrap();
     backup::backup(&b, &e.key, &e.remote).await.unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(1100));
     a.remember(&mem("tone", "Be concise, no emojis.")).unwrap();
+    backup::backup(&a, &e.key, &e.remote).await.unwrap();
 
-    let r = backup::sync(&a, &e.key, &e.remote).await.unwrap();
-    assert_eq!(r.conflicts, vec!["memories/tone.md".to_string()]);
-    let trace = std::fs::read_to_string(r.trace.unwrap()).unwrap();
-    assert!(trace.contains("friendly") && trace.contains("no emojis"));
-    let text = std::fs::read_to_string(a.memory_path("tone")).unwrap();
-    assert!(
-        text.contains("friendly") && text.contains("no emojis"),
-        "both sides kept"
+    // Both devices meet the conflict on their own, and settle it the same way.
+    for v in [&a, &b] {
+        let r = backup::sync(v, &e.key, &e.remote).await.unwrap();
+        assert!(r.conflicts.is_empty());
+        assert_eq!(r.parked, vec!["tone".to_string()]);
+        assert!(v.unresolved_conflicts().unwrap().is_empty());
+        assert_eq!(
+            body(v, "tone"),
+            "Be concise, no emojis.\n",
+            "the newer edit is in use"
+        );
+        let own = format!("unrelated-{}", v.config.device_id);
+        v.remember(&mem(&own, "saves still work")).unwrap();
+    }
+    for _ in 0..3 {
+        for v in [&a, &b] {
+            let r = backup::sync(v, &e.key, &e.remote).await.unwrap();
+            assert!(r.conflicts.is_empty() && r.parked.is_empty());
+            backup::backup(v, &e.key, &e.remote).await.unwrap();
+        }
+    }
+    assert_eq!(
+        a.git.rev_parse("main").unwrap(),
+        b.git.rev_parse("main").unwrap()
     );
 
-    // Saving with markers is refused; backups still work (they bundle committed history only).
-    assert!(a.save("oops").is_err());
-    assert!(backup::backup(&a, &e.key, &e.remote).await.is_ok());
+    // The other version is one review item, shown against the one in use.
+    let pending = b.pending_changes().unwrap();
+    assert_eq!(pending.len(), 1, "{pending:?}");
+    assert_eq!(
+        pending[0].meta.title,
+        "conflict: another device's version of tone"
+    );
+    let diff = b.diff_change(&pending[0], false).unwrap();
+    assert!(
+        diff.contains("-Be concise, no emojis.") && diff.contains("+Be concise and friendly."),
+        "{diff}"
+    );
 
-    // Resolve, save, back up, and the other device picks it up.
-    std::fs::write(
-        a.memory_path("tone"),
-        "---\nname: tone\ntype: note\n---\nBe concise and friendly, no emojis.\n",
-    )
-    .unwrap();
-    assert!(a.save("resolve").unwrap().is_some());
-    assert!(a.unresolved_conflicts().unwrap().is_empty());
+    // Taking it replaces the memory, and the other device follows.
+    b.approve_change(&pending[0]).unwrap();
+    assert_eq!(body(&b, "tone"), "Be concise and friendly.\n");
+    assert!(b.pending_changes().unwrap().is_empty());
+    assert_eq!(b.list().unwrap().len(), 3);
+    backup::backup(&b, &e.key, &e.remote).await.unwrap();
+    backup::sync(&a, &e.key, &e.remote).await.unwrap();
+    assert_eq!(body(&a, "tone"), "Be concise and friendly.\n");
+    assert_eq!(a.list().unwrap().len(), 3);
+}
+
+#[tokio::test]
+async fn leaving_the_other_version_drops_only_it() {
+    let e = env();
+    let a = e.vault("a");
+    a.remember(&mem("tone", "Be concise.")).unwrap();
     backup::backup(&a, &e.key, &e.remote).await.unwrap();
-    let r = backup::sync(&b, &e.key, &e.remote).await.unwrap();
-    assert!(r.conflicts.is_empty());
-    assert_eq!(body(&b, "tone"), "Be concise and friendly, no emojis.\n");
+    let b = e.restore_to("b").await.unwrap();
+    b.remember(&mem("tone", "Be concise and friendly."))
+        .unwrap();
+    backup::backup(&b, &e.key, &e.remote).await.unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    a.remember(&mem("tone", "Be concise, no emojis.")).unwrap();
+
+    backup::sync(&a, &e.key, &e.remote).await.unwrap();
+    let pending = a.pending_changes().unwrap();
+    a.reject_change(&pending[0]).unwrap();
+    assert_eq!(body(&a, "tone"), "Be concise, no emojis.\n");
+    assert_eq!(a.list().unwrap().len(), 1);
 }
 
 #[tokio::test]

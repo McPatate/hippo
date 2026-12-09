@@ -585,6 +585,12 @@ impl Vault {
         }
         for m in loose.into_iter().filter(|m| !paired.contains(&m.name)) {
             let title = match m.status() {
+                _ if m.extra.contains_key("conflict") => {
+                    format!(
+                        "conflict: another device's version of {}",
+                        m.extra["conflict"]
+                    )
+                }
                 Some("forget") => format!("delete {}", m.name),
                 _ if !titled => format!("change {}", m.name),
                 _ if self.approved_version(&m.name)?.is_some() => format!("edit {}", m.name),
@@ -611,11 +617,28 @@ impl Vault {
         let dir = self.meta_dir().join("review");
         let _ = std::fs::remove_dir_all(&dir);
         for m in &p.members {
+            // Another device's version shows against the one in use, under its name.
+            let mut m = &m.clone();
+            let other;
+            let live = m
+                .extra
+                .get("conflict")
+                .map(|name| self.read_memory(name).ok());
+            if let Some(name) = m.extra.get("conflict") {
+                other = Memory {
+                    name: name.clone(),
+                    ..m.clone()
+                };
+                m = &other;
+            }
             // A removal shows what goes, even a draft that was never approved.
-            let before = match self.approved_version(&m.name)? {
-                Some(t) => Some(Memory::parse(&m.name, &t)),
-                None if m.status() == Some("forget") => Some(m.clone()),
-                None => None,
+            let before = match live {
+                Some(live) => live,
+                None => match self.approved_version(&m.name)? {
+                    Some(t) => Some(Memory::parse(&m.name, &t)),
+                    None if m.status() == Some("forget") => Some(m.clone()),
+                    None => None,
+                },
             };
             if let Some(b) = before {
                 let path = dir.join("a/memories").join(format!("{}.md", m.name));
@@ -682,6 +705,14 @@ impl Vault {
                 );
             }
             match (yes, m.status()) {
+                // Taking another device's version: it replaces the one in use.
+                (true, _) if now.extra.contains_key("conflict") => {
+                    let mut now = now;
+                    now.name = now.extra["conflict"].clone();
+                    now.settle();
+                    std::fs::remove_file(&path)?;
+                    paths.push(self.rel(&self.write_memory(&now)?));
+                }
                 (true, Some("forget")) => std::fs::remove_file(&path)?,
                 (true, _) => {
                     let mut now = now;

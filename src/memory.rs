@@ -145,12 +145,21 @@ impl Memory {
 
 /// Provenance lives in the file so it travels with it: who last changed a memory (`by`), when
 /// (`updated`), and while the user hasn't reviewed an agent's change yet, the [`REVIEW`] fields.
-const PROVENANCE: &[&str] = &["by", "updated", "status", "change", "into", "renamed_from"];
+const PROVENANCE: &[&str] = &[
+    "by",
+    "updated",
+    "status",
+    "change",
+    "into",
+    "renamed_from",
+    "conflict",
+];
 
 /// Only on a change waiting for review: `status` (`draft`: new or edited, `forget`: to be
 /// removed), `change` (the id of the change it belongs to, see `change.rs`), `into` (a removed
-/// memory's content now lives there) and `renamed_from`.
-pub const REVIEW: &[&str] = &["status", "change", "into", "renamed_from"];
+/// memory's content now lives there), `renamed_from`, and `conflict` (this is another device's
+/// version of that memory, kept beside it when both devices edited it).
+pub const REVIEW: &[&str] = &["status", "change", "into", "renamed_from", "conflict"];
 
 impl Memory {
     pub fn status(&self) -> Option<&str> {
