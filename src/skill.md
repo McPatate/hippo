@@ -37,6 +37,10 @@ Read everything before the first question: pending drafts and existing memories 
    - **stale handoffs** (marked `stale` in the index) → retire, folding lasting decisions into
      persistent memories
    - **duplicates and overlaps**, drafts included → merge into one memory
+   - **conflicts** (titled `conflict: another device's version of <name>`; the draft is named
+     `<name>-conflict-…`): two devices edited the same memory, the newer edit is in use → show
+     both, and keep the one in use (reject the draft), take the other (approve it), or merge them
+     (write the merged `<name>`, then reject the draft)
    - **memories mixing topics** → split
    - **names or descriptions that contradict the content, or are cryptic** → rename / rewrite
    - **scope**: a memory belongs to the project it was learned in. That decides which sessions
