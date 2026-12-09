@@ -67,12 +67,12 @@ export default Plugin.define({
       </text>
     )
     if (PIXEL) {
-      // Left under the prompt, before the footer's hints, never shrunk or wrapped: appended inside
-      // the footer, the rows were squeezed.
+      // Its own rows at the very bottom of the app: in or beside the prompt's footer it pushes
+      // OpenCode's hints aside.
       context.ui.slot({
-        before: "prompt.footer",
+        append: "app",
         render: () => (
-          <box flexDirection="column" flexShrink={0}>
+          <box flexDirection="column" flexShrink={0} paddingLeft={2}>
             <For each={lines()}>{row}</For>
           </box>
         ),
