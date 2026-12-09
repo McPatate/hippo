@@ -55,6 +55,8 @@ pub fn status_text(vault: &Vault, s: &Status, colored: bool) -> String {
 
     // 2. uploaded / 3. verified
     let st = &s.state;
+    // Nothing of its own uploaded, and nothing to: everything here was fetched from the bucket.
+    let from_others = s.unverified_commits == 0 && st.peers.values().any(|p| p.tip.is_some());
     match (&s.remote, st.uploaded_at) {
         (None, _) => out.push_str(&format!(
             "  {}\n",
@@ -62,6 +64,10 @@ pub fn status_text(vault: &Vault, s: &Status, colored: bool) -> String {
                 "31",
                 "● backup    not configured — nothing leaves this machine  → `hippo remote set`"
             )
+        )),
+        (Some(_), None) if from_others => out.push_str(&format!(
+            "  {}\n",
+            c("32", "● uploaded  nothing from this device yet")
         )),
         (Some(_), None) => out.push_str(&format!("  {}\n", c("33", "● uploaded  never"))),
         (Some(_), Some(t)) => out.push_str(&format!(
@@ -87,6 +93,13 @@ pub fn status_text(vault: &Vault, s: &Status, colored: bool) -> String {
                         st.verified_seq,
                         ago(t)
                     )
+                )
+            )),
+            None if from_others => out.push_str(&format!(
+                "  {}\n",
+                c(
+                    "32",
+                    "● verified  all of it is in your other devices' backups ✓ recoverable"
                 )
             )),
             None => out.push_str(&format!(

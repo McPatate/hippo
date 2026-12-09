@@ -362,6 +362,28 @@ async fn sync_with_nothing_new_leaves_edits_alone() {
 }
 
 #[tokio::test]
+async fn a_restored_vault_has_nothing_to_back_up() {
+    let e = env();
+    let a = e.vault("a");
+    a.remember(&mem("one", "1")).unwrap();
+    a.remember(&mem("two", "2")).unwrap();
+    backup::backup(&a, &e.key, &e.remote).await.unwrap();
+    let b = e.restore_to("b").await.unwrap();
+
+    let s = backup::status(&b).unwrap();
+    assert_eq!(s.unverified_commits, 0);
+    let text = hippo::ui::status_text(&b, &s, false);
+    assert!(text.contains("all changes saved and backed up"), "{text}");
+    assert!(
+        text.contains("✓ recoverable") && !text.contains("never"),
+        "{text}"
+    );
+
+    b.remember(&mem("three", "3")).unwrap();
+    assert_eq!(backup::status(&b).unwrap().unverified_commits, 1);
+}
+
+#[tokio::test]
 async fn conflicting_edits_are_preserved_and_traced() {
     let e = env();
     let a = e.vault("a");

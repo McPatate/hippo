@@ -290,4 +290,11 @@ impl Git {
         let out = self.run(["rev-list", "--count", range])?;
         Ok(out.trim().parse().unwrap_or(0))
     }
+
+    /// Commits of `tip` that none of `known` has.
+    pub fn count_beyond(&self, tip: &str, known: &[String]) -> Result<usize> {
+        let mut args = vec!["rev-list", "--count", tip, "--not"];
+        args.extend(known.iter().map(String::as_str));
+        Ok(self.run(args)?.trim().parse().unwrap_or(0))
+    }
 }

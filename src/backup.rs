@@ -737,10 +737,11 @@ pub struct Status {
 pub fn status(vault: &Vault) -> Result<Status> {
     let state = State::load(&vault.root)?;
     let dirty_files = vault.git.dirty_count()?;
-    let unverified_commits = match vault.git.rev_parse(VERIFIED_REF)? {
-        Some(v) => vault.git.count_commits(&format!("{v}..main"))?,
-        None => vault.git.count_commits("main")?,
-    };
+    // What the bucket holds: this device's verified backups, and what was fetched from the others
+    // (a restored vault is all of that kind until its own first backup).
+    let mut in_bucket: Vec<String> = vault.git.rev_parse(VERIFIED_REF)?.into_iter().collect();
+    in_bucket.extend(state.peers.values().filter_map(|p| p.tip.clone()));
+    let unverified_commits = vault.git.count_beyond("main", &in_bucket)?;
     Ok(Status {
         dirty_files,
         unverified_commits,
