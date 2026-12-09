@@ -18,6 +18,7 @@ impl Client {
         let mut child = Command::new(env!("CARGO_BIN_EXE_hippo"))
             .current_dir(home)
             .env("HIPPO_HOME", home)
+            .env("HIPPO_PULL_SECS", "1")
             .env(
                 "CLAUDE_CODE_SESSION_ID",
                 "5e55101d-0000-0000-0000-000000000000",
@@ -596,4 +597,65 @@ fn remember_sets_triggers_and_refuses_ones_that_match_everything() {
             .extra
             .contains_key("triggers")
     );
+}
+
+#[test]
+fn another_devices_write_arrives_while_the_server_runs() {
+    use hippo::{backup, config::RemoteConfig, remote::Remote};
+    let tmp = tempfile::tempdir().unwrap();
+    let key = Key::generate(&tmp.path().join("key.txt")).unwrap();
+    let rc = RemoteConfig::Dir {
+        path: tmp.path().join("bucket"),
+    };
+    let remote = Remote::open(&rc).unwrap();
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let note = |name: &str, body: &str| Memory {
+        name: name.into(),
+        kind: "feedback".into(),
+        body: body.into(),
+        ..Default::default()
+    };
+
+    let mut a = Vault::init(&tmp.path().join("a"), &key).unwrap();
+    a.config.remote = Some(rc.clone());
+    a.config.save(&a.root).unwrap();
+    a.remember(&note("first", "one")).unwrap();
+    rt.block_on(backup::backup(&a, &key, &remote)).unwrap();
+    let opts = backup::RestoreOptions {
+        vault_id: None,
+        device: None,
+    };
+    let b = rt
+        .block_on(backup::restore(
+            &remote,
+            &rc,
+            &key,
+            &tmp.path().join("b"),
+            opts,
+        ))
+        .unwrap()
+        .vault;
+
+    let mut c = Client::start(&b, tmp.path(), false);
+    c.call("list_memories", json!({}), "");
+    a.remember(&note("from-a", "written on the other device"))
+        .unwrap();
+    rt.block_on(backup::backup(&a, &key, &remote)).unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    while b.read_memory("from-a").is_err() {
+        assert!(std::time::Instant::now() < deadline, "never pulled");
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+
+    // A write pulls first when a pull is due, so it lands on top of the other device's edit.
+    a.remember(&note("first", "one\ntwo from a")).unwrap();
+    rt.block_on(backup::backup(&a, &key, &remote)).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    let (_, out) = c.call(
+        "remember",
+        json!({"name": "third", "type": "feedback", "description": "d", "content": "three"}),
+        "",
+    );
+    assert!(!out.contains("CONFLICT"), "{out}");
+    assert!(b.read_memory("first").unwrap().body.contains("two from a"));
 }

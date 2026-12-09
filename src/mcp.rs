@@ -29,6 +29,33 @@ use serde::Deserialize;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+/// How often other devices' changes are pulled while the agent uses hippo, and when it doesn't.
+const PULL_ACTIVE: Duration = Duration::from_secs(30);
+const PULL_IDLE: Duration = Duration::from_secs(300);
+/// The agent counts as working this long after its last tool call.
+const ACTIVE_FOR: Duration = Duration::from_secs(600);
+/// A write waits this long for a pull that is due, then goes ahead (the pull carries on).
+const PULL_BEFORE_WRITE: Duration = Duration::from_secs(3);
+const PULL_TIMEOUT: Duration = Duration::from_secs(120);
+const PULL_BACKOFF_MAX: Duration = Duration::from_secs(900);
+/// Tools that change memories: they pull first, so they write on top of the other devices' latest.
+const WRITES: [&str; 6] = [
+    "remember",
+    "handoff",
+    "forget",
+    "propose_changes",
+    "decide_changes",
+    "resolve_conflict",
+];
+
+fn pull_active() -> Duration {
+    std::env::var("HIPPO_PULL_SECS")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .map_or(PULL_ACTIVE, Duration::from_secs)
+}
 
 pub(crate) const INSTRUCTIONS: &str = "hippo is the user's personal, private, long-term memory. \
 It is a folder of Markdown files the user owns, encrypted and backed up by hippo.\n\
@@ -70,6 +97,12 @@ pub struct HippoServer {
     session: String,
     /// Where the vault was when this session last looked, so rules saved elsewhere since reach it.
     news: Arc<std::sync::Mutex<News>>,
+    /// When a tool was last called: other devices are pulled more often while the agent works.
+    used: Arc<std::sync::Mutex<Instant>>,
+    /// Wakes the pull loop when a tool is called.
+    wake: Arc<tokio::sync::Notify>,
+    /// One pull at a time in this process.
+    pulling: Arc<tokio::sync::Mutex<()>>,
     #[allow(dead_code)]
     tool_router: ToolRouter<Self>,
     #[allow(dead_code)]
@@ -319,6 +352,9 @@ impl HippoServer {
             greeted: Arc::default(),
             scope: Arc::new(std::sync::RwLock::new(scope)),
             news: Arc::new(std::sync::Mutex::new(news)),
+            used: Arc::new(std::sync::Mutex::new(Instant::now())),
+            wake: Arc::default(),
+            pulling: Arc::default(),
             session: std::env::var("CLAUDE_CODE_SESSION_ID")
                 .ok()
                 .and_then(|s| s.get(..8).map(String::from))
@@ -516,6 +552,85 @@ impl HippoServer {
             "encrypted backup queued"
         } else {
             "local only (no backup configured)"
+        }
+    }
+
+    /// Touched when a pull starts, by any hippo server on this machine: they share one schedule,
+    /// so ten open sessions ask the bucket as often as one.
+    fn pull_stamp(&self) -> PathBuf {
+        self.vault_path.join(".hippo").join("pulled")
+    }
+
+    /// How long until a pull is due (zero: now).
+    fn pull_due_in(&self, period: Duration) -> Duration {
+        std::fs::metadata(self.pull_stamp())
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.elapsed().ok())
+            .map_or(Duration::ZERO, |ago| period.saturating_sub(ago))
+    }
+
+    /// Pull other devices' changes and merge them, unless a pull ran within `period`.
+    /// False when the vault has no remote to pull from.
+    async fn pull(&self, period: Duration) -> anyhow::Result<bool> {
+        let _one = self.pulling.lock().await;
+        if !self.pull_due_in(period).is_zero() {
+            return Ok(true);
+        }
+        let vault = Vault::open(&self.vault_path)?;
+        let Some(rc) = vault.config.remote.clone() else {
+            return Ok(false);
+        };
+        let key = Key::load(&self.key_path)?;
+        let remote = Remote::open(&rc)?;
+        std::fs::write(self.pull_stamp(), b"")?;
+        let r = tokio::time::timeout(PULL_TIMEOUT, backup::sync(&vault, &key, &remote))
+            .await
+            .map_err(|_| anyhow::anyhow!("no answer from the remote"))??;
+        if !r.merged.is_empty() {
+            self.schedule_backup(); // the merge is a commit of ours
+        }
+        Ok(true)
+    }
+
+    /// Pull for as long as the server runs: often while the agent works, rarely when it doesn't,
+    /// and less and less while the remote can't be reached.
+    async fn keep_pulling(self) {
+        let (mut failures, mut not_before) = (0u32, Instant::now());
+        loop {
+            let active = self.used.lock().unwrap().elapsed() < ACTIVE_FOR;
+            let period = if active { pull_active() } else { PULL_IDLE };
+            let wait = self
+                .pull_due_in(period)
+                .max(not_before.saturating_duration_since(Instant::now()));
+            if !wait.is_zero() {
+                tokio::select! {
+                    _ = tokio::time::sleep(wait) => {}
+                    _ = self.wake.notified() => {}
+                }
+                continue;
+            }
+            match self.pull(period).await {
+                Ok(remote) => {
+                    if failures > 0 {
+                        eprintln!("hippo: pulling other devices' changes works again");
+                    }
+                    failures = 0;
+                    if !remote {
+                        not_before = Instant::now() + PULL_IDLE; // one may be set later
+                    }
+                }
+                Err(e) => {
+                    if failures == 0 {
+                        eprintln!(
+                            "hippo: could not pull other devices' changes, will retry: {e:#}"
+                        );
+                    }
+                    failures += 1;
+                    let backoff = (period * 2u32.pow(failures.min(5))).min(PULL_BACKOFF_MAX);
+                    not_before = Instant::now() + backoff;
+                }
+            }
         }
     }
 
@@ -1563,6 +1678,13 @@ impl ServerHandler for HippoServer {
                     .is_some_and(|c| c.elicitation.is_some()),
             );
         }
+        *self.used.lock().unwrap() = Instant::now();
+        self.wake.notify_one();
+        if WRITES.contains(&request.name.as_ref()) && self.pull_due_in(pull_active()).is_zero() {
+            let me = self.clone();
+            let pull = tokio::spawn(async move { me.pull(pull_active()).await });
+            let _ = tokio::time::timeout(PULL_BEFORE_WRITE, pull).await;
+        }
         let tcc = rmcp::handler::server::tool::ToolCallContext::new(self, request, context);
         self.tool_router.call(tcc).await
     }
@@ -1573,18 +1695,7 @@ pub async fn serve(vault_path: PathBuf, key_path: PathBuf) -> anyhow::Result<()>
     // SAFETY: called before any other thread is spawned by us.
     unsafe { std::env::set_var("HIPPO_MCP", "1") };
     let server = HippoServer::new(vault_path.clone(), key_path.clone());
-    // Pull other devices' changes at startup so conflicts surface early.
-    if let Ok(vault) = Vault::open(&vault_path)
-        && let (Some(rc), Ok(key)) = (vault.config.remote.clone(), Key::load(&key_path))
-    {
-        tokio::spawn(async move {
-            if let Ok(remote) = Remote::open(&rc)
-                && let Err(e) = backup::sync(&vault, &key, &remote).await
-            {
-                eprintln!("hippo: startup sync failed: {e:#}");
-            }
-        });
-    }
+    tokio::spawn(server.clone().keep_pulling());
     let service = server.serve(rmcp::transport::stdio()).await?;
     service.waiting().await?;
     Ok(())
