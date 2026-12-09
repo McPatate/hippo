@@ -134,8 +134,9 @@ pub async fn ensure_manifest(remote: &Remote, cfg: &VaultConfig) -> Result<()> {
 }
 
 /// Save local changes, then upload and verify everything not yet verified.
-pub async fn backup(vault: &Vault, key: &Key, remote: &Remote) -> Result<BackupReport> {
-    let backup_lock = fs::OpenOptions::new()
+/// The lock every writer of the state file holds (backups, and a sync recording what it fetched).
+async fn state_lock(vault: &Vault) -> Result<fs::File> {
+    let lock = fs::OpenOptions::new()
         .create(true)
         .truncate(false)
         .write(true)
@@ -143,7 +144,7 @@ pub async fn backup(vault: &Vault, key: &Key, remote: &Remote) -> Result<BackupR
     // Wait briefly: a concurrent backup may be finishing, and a child process forked by another
     // thread can hold a copy of the lock fd for a moment before it execs.
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
-    while backup_lock.try_lock().is_err() {
+    while lock.try_lock().is_err() {
         if std::time::Instant::now() > deadline {
             bail!(
                 "another backup of this vault is still running after 15 s\n  → Retry in a moment"
@@ -151,6 +152,11 @@ pub async fn backup(vault: &Vault, key: &Key, remote: &Remote) -> Result<BackupR
         }
         tokio::time::sleep(std::time::Duration::from_millis(25)).await;
     }
+    Ok(lock)
+}
+
+pub async fn backup(vault: &Vault, key: &Key, remote: &Remote) -> Result<BackupReport> {
+    let _lock = state_lock(vault).await?;
     let mut state = State::load(&vault.root)?;
     let result = backup_inner(vault, key, remote, &mut state).await;
     state.last_error = result.as_ref().err().map(|e| format!("{e:#}"));
@@ -570,45 +576,76 @@ pub struct SyncReport {
 
 /// Fetch other devices' new bundles and merge them into `main`.
 /// Conflicts are left in the files (diff3 markers) and reported; nothing is dropped.
+///
+/// Cheap when there is nothing new (one listing of the bucket, no write), so it can run often.
 pub async fn sync(vault: &Vault, key: &Key, remote: &Remote) -> Result<SyncReport> {
     let mut report = SyncReport::default();
     if !vault.unresolved_conflicts()?.is_empty() {
         report.conflicts = vault.unresolved_conflicts()?;
         return Ok(report);
     }
-    let mut state = State::load(&vault.root)?;
+    let known = State::load(&vault.root)?.peers;
     let chains = list_bundles(remote, &vault.config.vault_id).await?;
+    let mut fetched = BTreeMap::new();
     for (device, chain) in chains {
         if device == vault.config.device_id {
             continue;
         }
         check_chain(&device, &chain)?;
-        let peer = state.peers.entry(device.clone()).or_default();
-        let new: Vec<BundleName> = chain
-            .into_iter()
-            .filter(|b| b.seq > peer.fetched_seq)
-            .collect();
-        if new.is_empty() {
+        let seen = known.get(&device).map_or(0, |p| p.fetched_seq);
+        let new: Vec<BundleName> = chain.into_iter().filter(|b| b.seq > seen).collect();
+        let Some(last) = new.last().map(|b| b.seq) else {
             continue;
-        }
+        };
         let tip = fetch_chain(vault, key, remote, &device, &new).await?;
-        peer.fetched_seq = new.last().unwrap().seq;
-        peer.tip = Some(tip);
         report.fetched.push((device.clone(), new.len()));
         crate::log::record(
             &vault.root,
             "fetch",
             serde_json::json!({"device": &device, "bundles": new.len()}),
         );
+        fetched.insert(device, (last, tip));
     }
-    state.save(&vault.root)?;
+    let mut peers = known;
+    if !fetched.is_empty() {
+        // A backup may have written the state while we fetched: take its lock and start from the file.
+        let _lock = state_lock(vault).await?;
+        let mut state = State::load(&vault.root)?;
+        for (device, (seq, tip)) in fetched {
+            let peer = state.peers.entry(device).or_default();
+            if seq > peer.fetched_seq {
+                peer.fetched_seq = seq;
+                peer.tip = Some(tip);
+            }
+        }
+        state.save(&vault.root)?;
+        peers = state.peers;
+    }
 
+    let mut todo = vec![];
+    for (device, peer) in &peers {
+        if let Some(tip) = &peer.tip
+            && !vault.git.is_ancestor(tip, "main")?
+        {
+            todo.push((device, tip));
+        }
+    }
+    if todo.is_empty() {
+        return Ok(report);
+    }
     let _lock = vault.lock()?;
     vault.save_locked("save before device merge")?;
-    for (device, peer) in &state.peers {
-        let Some(tip) = &peer.tip else { continue };
+    for (device, tip) in todo {
         if vault.git.is_ancestor(tip, "main")? {
-            continue; // already merged
+            continue; // an earlier merge of this run brought it in
+        }
+        // Nothing of ours to merge: take theirs as it is. A merge commit here would be new to
+        // them, they would merge it back, and two devices would trade merge commits forever.
+        if vault.git.is_ancestor("main", tip)? {
+            vault.git.run(["merge", "-q", "--ff-only", tip])?;
+            report.merged.push(device.clone());
+            crate::log::record(&vault.root, "merge", serde_json::json!({"device": device}));
+            continue;
         }
         let ours = vault.git.rev_parse("main")?.context("no main branch")?;
         let trace = write_merge_trace(vault, device, &ours, tip)?;

@@ -315,6 +315,53 @@ async fn two_devices_merge_cleanly() {
 }
 
 #[tokio::test]
+async fn two_devices_settle_after_a_merge() {
+    let e = env();
+    let a = e.vault("a");
+    a.remember(&mem("shared", "s")).unwrap();
+    backup::backup(&a, &e.key, &e.remote).await.unwrap();
+    let b = e.restore_to("b").await.unwrap();
+    b.remember(&mem("from-b", "b")).unwrap();
+    backup::backup(&b, &e.key, &e.remote).await.unwrap();
+    a.remember(&mem("from-a", "a")).unwrap();
+
+    let mut counts = vec![];
+    for _ in 0..4 {
+        for v in [&a, &b] {
+            backup::sync(v, &e.key, &e.remote).await.unwrap();
+            backup::backup(v, &e.key, &e.remote).await.unwrap();
+        }
+        counts.push(e.bundles().len());
+    }
+    assert_eq!(
+        counts[1], counts[3],
+        "no new backups once both have everything: {counts:?}"
+    );
+    assert_eq!(
+        a.git.rev_parse("main").unwrap(),
+        b.git.rev_parse("main").unwrap()
+    );
+    assert_eq!(b.list().unwrap().len(), 3);
+}
+
+#[tokio::test]
+async fn sync_with_nothing_new_leaves_edits_alone() {
+    let e = env();
+    let a = e.vault("a");
+    a.remember(&mem("shared", "s")).unwrap();
+    backup::backup(&a, &e.key, &e.remote).await.unwrap();
+    let b = e.restore_to("b").await.unwrap();
+    backup::sync(&b, &e.key, &e.remote).await.unwrap();
+
+    let head = b.git.rev_parse("main").unwrap();
+    std::fs::write(b.memories_dir().join("half-written.md"), "draft").unwrap();
+    let r = backup::sync(&b, &e.key, &e.remote).await.unwrap();
+    assert!(r.fetched.is_empty() && r.merged.is_empty());
+    assert_eq!(b.git.rev_parse("main").unwrap(), head, "nothing committed");
+    assert_eq!(backup::status(&b).unwrap().dirty_files, 1);
+}
+
+#[tokio::test]
 async fn conflicting_edits_are_preserved_and_traced() {
     let e = env();
     let a = e.vault("a");
