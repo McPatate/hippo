@@ -16,9 +16,11 @@ use crate::state::{Pending, State};
 use crate::util::{atomic_write, now, random_hex, sha256_hex};
 use crate::vault::Vault;
 use anyhow::{Context, Result, bail};
+use futures::StreamExt;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs;
+use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 
 pub const VERIFIED_REF: &str = "refs/hippo/verified";
@@ -507,6 +509,9 @@ pub async fn restore(
     })
 }
 
+/// Bundles downloaded at once while a chain is fetched.
+const DOWNLOADS: usize = 16;
+
 /// Download, verify and fetch a run of bundles into `refs/hippo/peers/<device>/main`.
 /// Returns the resulting tip commit.
 async fn fetch_chain(
@@ -517,8 +522,20 @@ async fn fetch_chain(
     bundles: &[BundleName],
 ) -> Result<String> {
     let peer_ref = format!("refs/hippo/peers/{device}/main");
-    for b in bundles {
-        let cipher = remote.get(&b.key).await?;
+    // Downloads run ahead of the bundles being applied, which stays in order.
+    let keys: Vec<String> = bundles.iter().map(|b| b.key.clone()).collect();
+    let mut downloads = futures::stream::iter(keys)
+        .map(|key| async move { remote.get(&key).await })
+        .buffered(DOWNLOADS);
+    let progress = bundles.len() >= DOWNLOADS && std::io::stderr().is_terminal();
+    for (i, b) in bundles.iter().enumerate() {
+        if progress {
+            eprint!("\r  ↓ backup {} of {}", i + 1, bundles.len());
+        }
+        let cipher = downloads
+            .next()
+            .await
+            .context("a download went missing")??;
         if !sha256_hex(&cipher).starts_with(&b.sha16) {
             bail!(
                 "bundle {} is corrupted in the bucket (hash mismatch)",
@@ -557,6 +574,9 @@ async fn fetch_chain(
                 fetched.stderr.trim()
             );
         }
+    }
+    if progress {
+        eprint!("\r\x1b[K");
     }
     vault
         .git
