@@ -101,7 +101,7 @@ pub fn status_text(vault: &Vault, s: &Status, colored: bool) -> String {
             )),
         }
     }
-    if let Some(p) = &st.pending {
+    if st.pending.is_some() {
         out.push_str(&format!(
             "  {}\n",
             c("33", "↻ backup interrupted — will resume on next backup")
