@@ -1,7 +1,7 @@
 //! `hippo statusline`: memory + backup state for harness status lines (Claude Code `statusLine`).
 //! The last memory action stays visible until the next one.
 //!
-//! - Default: one line, `🦛 remembered prefers-rust 3s ago · ✓ backed up #12 · 73 memories`.
+//! - Default: one line, `🦛 remembered prefers-rust 3s ago · ✓ backed up · 73 memories`.
 //! - `--pixel` / `HIPPO_PIXEL=1`: your hippo buddy (3 rows of half-block pixel art) with the info
 //!   on its right. It reacts to what happens (chomps on writes, sniffs on reads, smiles when a
 //!   backup is verified, sweats when something needs attention, naps when idle) and sits in the
@@ -29,7 +29,7 @@ pub enum Kind {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Backup {
-    Safe(u64),
+    Safe,
     Pending,
     Failed,
     Conflict,
@@ -48,39 +48,36 @@ pub struct Snapshot {
     pub remote: Option<String>,
 }
 
+/// What a save did, from its commit message.
+fn saved(message: &str) -> (Kind, String) {
+    let first = message.lines().next().unwrap_or("").to_string();
+    if let Some(p) = first.strip_prefix("remember: ") {
+        (
+            Kind::Write,
+            format!(
+                "remembered {}",
+                p.trim_start_matches("memories/").trim_end_matches(".md")
+            ),
+        )
+    } else if let Some(n) = first
+        .strip_prefix("forget: ")
+        .or(first.strip_prefix("forget (pending review): "))
+    {
+        (Kind::Forget, format!("forgot {n}"))
+    } else if let Some(n) = first.strip_prefix("approve: ") {
+        (Kind::Write, format!("approved {n}"))
+    } else if let Some(n) = first.strip_prefix("reject: ") {
+        (Kind::Forget, format!("rejected {n}"))
+    } else if first.starts_with("import ") {
+        (Kind::Write, first.replacen("import", "imported", 1))
+    } else {
+        (Kind::Write, "saved changes".into())
+    }
+}
+
 fn describe(e: &Value) -> Option<(Kind, String)> {
     Some(match e["action"].as_str()? {
-        "commit" => {
-            let first = e["message"]
-                .as_str()
-                .unwrap_or("")
-                .lines()
-                .next()
-                .unwrap_or("")
-                .to_string();
-            if let Some(p) = first.strip_prefix("remember: ") {
-                (
-                    Kind::Write,
-                    format!(
-                        "remembered {}",
-                        p.trim_start_matches("memories/").trim_end_matches(".md")
-                    ),
-                )
-            } else if let Some(n) = first
-                .strip_prefix("forget: ")
-                .or(first.strip_prefix("forget (pending review): "))
-            {
-                (Kind::Forget, format!("forgot {n}"))
-            } else if let Some(n) = first.strip_prefix("approve: ") {
-                (Kind::Write, format!("approved {n}"))
-            } else if let Some(n) = first.strip_prefix("reject: ") {
-                (Kind::Forget, format!("rejected {n}"))
-            } else if first.starts_with("import ") {
-                (Kind::Write, first.replacen("import", "imported", 1))
-            } else {
-                (Kind::Write, "saved changes".into())
-            }
-        }
+        "commit" => saved(e["message"].as_str().unwrap_or("")),
         "recall" => (
             Kind::Read,
             format!("recalled {}", e["name"].as_str().unwrap_or("?")),
@@ -90,7 +87,10 @@ fn describe(e: &Value) -> Option<(Kind, String)> {
             format!("searched “{}”", e["query"].as_str().unwrap_or("")),
         ),
         "restore" => (Kind::Other, "restored the vault".into()),
-        "merge" => (Kind::Other, "merged another device".into()),
+        "merge" => match e["message"].as_str() {
+            Some(m) => saved(m),
+            None => (Kind::Other, "merged another device".into()),
+        },
         "merge-conflict" => (Kind::Other, "hit a merge conflict".into()),
         _ => return None,
     })
@@ -112,7 +112,8 @@ pub fn snapshot(vault: &Path) -> Option<Snapshot> {
     let state = State::load(vault).unwrap_or_default();
     let buddy = GlobalConfig::load().map(|g| g.buddy).unwrap_or_default();
     let last = crate::log::tail(vault, 40).iter().rev().find_map(|e| {
-        let at = DateTime::parse_from_rfc3339(e["at"].as_str()?)
+        // A save merged from another device shows as the save it is, at the time it was made.
+        let at = DateTime::parse_from_rfc3339(e["saved_at"].as_str().or(e["at"].as_str())?)
             .ok()?
             .with_timezone(&Utc);
         let (k, what) = describe(e)?;
@@ -128,8 +129,12 @@ pub fn snapshot(vault: &Path) -> Option<Snapshot> {
         Backup::LocalOnly
     } else if state.last_error.is_some() {
         Backup::Failed
-    } else if head.is_some() && head == read_ref(&git_dir, crate::backup::VERIFIED_REF) {
-        Backup::Safe(state.verified_seq)
+    } else if head.is_some()
+        && (head == read_ref(&git_dir, crate::backup::VERIFIED_REF)
+            || state.peers.values().any(|p| p.tip == head))
+    {
+        // Ours and verified, or exactly what another device backed up.
+        Backup::Safe
     } else {
         Backup::Pending
     };
@@ -174,7 +179,7 @@ fn paint(color: bool, code: &str, t: &str) -> String {
 
 fn backup_text(b: &Backup, color: bool) -> String {
     match b {
-        Backup::Safe(n) => paint(color, "32", &format!("✓ backed up #{n}")),
+        Backup::Safe => paint(color, "32", "✓ backed up"),
         Backup::Pending => paint(color, "33", "↻ backing up"),
         Backup::Failed => paint(color, "31", "✗ backup failed — `hippo status`"),
         Backup::Conflict => paint(
@@ -412,7 +417,7 @@ pub fn buddy(s: &Snapshot, color: bool, now: DateTime<Utc>) -> String {
         .as_ref()
         .is_some_and(|(_, _, at)| (now - *at).num_seconds() < ACTIVE_SECS);
     let rows = sprite(
-        &pixels(m, matches!(s.backup, Backup::Safe(_))),
+        &pixels(m, matches!(s.backup, Backup::Safe)),
         palette(&s.color, busy),
         color,
     );
@@ -527,7 +532,7 @@ mod tests {
         assert_eq!(mood(&s, now), Mood::Sleepy);
         s.backup = Backup::Failed;
         assert_eq!(mood(&s, now), Mood::Worried);
-        s.backup = Backup::Safe(3);
+        s.backup = Backup::Safe;
         s.verified_at = Some(now);
         assert_eq!(mood(&s, now), Mood::Happy);
     }
@@ -543,5 +548,7 @@ mod tests {
             Kind::Read
         );
         assert!(describe(&serde_json::json!({"action": "backup"})).is_none());
+        let e = serde_json::json!({"action": "merge", "device": "ab12", "message": "remember: memories/from-laptop.md"});
+        assert_eq!(describe(&e).unwrap().1, "remembered from-laptop");
     }
 }

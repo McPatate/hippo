@@ -662,9 +662,10 @@ pub async fn sync(vault: &Vault, key: &Key, remote: &Remote) -> Result<SyncRepor
         // Nothing of ours to merge: take theirs as it is. A merge commit here would be new to
         // them, they would merge it back, and two devices would trade merge commits forever.
         if vault.git.is_ancestor("main", tip)? {
+            let before = vault.git.rev_parse("main")?.context("no main branch")?;
             vault.git.run(["merge", "-q", "--ff-only", tip])?;
             report.merged.push(device.clone());
-            crate::log::record(&vault.root, "merge", serde_json::json!({"device": device}));
+            record_merge(vault, device, &before);
             continue;
         }
         let ours = vault.git.rev_parse("main")?.context("no main branch")?;
@@ -679,7 +680,7 @@ pub async fn sync(vault: &Vault, key: &Key, remote: &Remote) -> Result<SyncRepor
         ])?;
         if out.success {
             report.merged.push(device.clone());
-            crate::log::record(&vault.root, "merge", serde_json::json!({"device": device}));
+            record_merge(vault, device, &ours);
         } else {
             report.conflicts = vault.git.conflicted_paths()?;
             crate::log::record(
@@ -695,6 +696,21 @@ pub async fn sync(vault: &Vault, key: &Key, remote: &Remote) -> Result<SyncRepor
         }
     }
     Ok(report)
+}
+
+/// Log a merge with the last save it brought in, so this device shows it like the one that made it.
+fn record_merge(vault: &Vault, device: &str, before: &str) {
+    let range = format!("{before}..main");
+    let last = vault
+        .git
+        .run(["log", "-1", "--no-merges", "--format=%cI%n%s", &range])
+        .unwrap_or_default();
+    let mut entry = serde_json::json!({"device": device});
+    if let Some((at, subject)) = last.trim().split_once('\n') {
+        entry["saved_at"] = at.into();
+        entry["message"] = subject.into();
+    }
+    crate::log::record(&vault.root, "merge", entry);
 }
 
 /// Forensics: before merging, record both sides and the full diff between them.

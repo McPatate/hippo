@@ -384,6 +384,27 @@ async fn a_restored_vault_has_nothing_to_back_up() {
 }
 
 #[tokio::test]
+async fn a_merged_save_shows_like_on_the_device_that_made_it() {
+    use hippo::statusline::{Backup, snapshot};
+    let e = env();
+    let a = e.vault("a");
+    a.remember(&mem("one", "1")).unwrap();
+    backup::backup(&a, &e.key, &e.remote).await.unwrap();
+    let b = e.restore_to("b").await.unwrap();
+    assert!(matches!(snapshot(&b.root).unwrap().backup, Backup::Safe));
+
+    a.remember(&mem("from-a", "a")).unwrap();
+    backup::backup(&a, &e.key, &e.remote).await.unwrap();
+    backup::sync(&b, &e.key, &e.remote).await.unwrap();
+    let s = snapshot(&b.root).unwrap();
+    assert_eq!(s.last.unwrap().1, "remembered from-a");
+    assert!(
+        matches!(s.backup, Backup::Safe),
+        "what was pulled is backed up"
+    );
+}
+
+#[tokio::test]
 async fn conflicting_edits_are_preserved_and_traced() {
     let e = env();
     let a = e.vault("a");
