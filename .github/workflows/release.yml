@@ -20,21 +20,23 @@ jobs:
     strategy:
       matrix:
         include:
-          - { target: aarch64-apple-darwin, os: macos-latest }
-          - { target: x86_64-apple-darwin, os: macos-latest }
-          - { target: x86_64-unknown-linux-gnu, os: ubuntu-22.04 }
-          - { target: aarch64-unknown-linux-gnu, os: ubuntu-22.04-arm }
+          # One macOS job for both targets: macOS runners are the slow ones to get.
+          - { os: macos-latest, targets: "aarch64-apple-darwin x86_64-apple-darwin" }
+          - { os: ubuntu-22.04, targets: x86_64-unknown-linux-gnu }
+          - { os: ubuntu-22.04-arm, targets: aarch64-unknown-linux-gnu }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v5
         with: { ref: "${{ env.TAG }}" }
-      - run: rustup target add ${{ matrix.target }}
-      - run: cargo build --release --locked --target ${{ matrix.target }}
-      - name: package
+      - name: build and package
         run: |
-          a=hippo-${{ matrix.target }}.tar.gz
-          tar -czf $a -C target/${{ matrix.target }}/release hippo
-          shasum -a 256 $a > $a.sha256
+          for t in ${{ matrix.targets }}; do
+            rustup target add $t
+            cargo build --release --locked --target $t
+            a=hippo-$t.tar.gz
+            tar -czf $a -C target/$t/release hippo
+            shasum -a 256 $a > $a.sha256
+          done
       - env: { GH_TOKEN: "${{ github.token }}" }
         run: gh release upload "$TAG" -R ${{ github.repository }} hippo-*.tar.gz* --clobber
   publish:
