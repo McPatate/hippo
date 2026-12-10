@@ -18,7 +18,9 @@ trap 'rm -rf "$TMP"' EXIT
 
 curl -fsSL -o "$TMP/$A" "$URL/$A"
 curl -fsSL -o "$TMP/$A.sha256" "$URL/$A.sha256"
-(cd "$TMP" && shasum -a 256 -c "$A.sha256" >/dev/null) || { echo "hippo: checksum mismatch, aborting" >&2; exit 1; }
+# sha256sum where there is one: shasum is perl, which complains about a locale the machine lacks.
+if command -v sha256sum >/dev/null 2>&1; then SUM="sha256sum"; else SUM="shasum -a 256"; fi
+(cd "$TMP" && LC_ALL=C $SUM -c "$A.sha256" >/dev/null) || { echo "hippo: checksum mismatch, aborting" >&2; exit 1; }
 tar -xzf "$TMP/$A" -C "$TMP"
 mkdir -p "$DIR"
 mv "$TMP/hippo" "$DIR/hippo"
