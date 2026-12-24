@@ -23,7 +23,7 @@ There are plenty of memory tools for AI agents. hippo is built around one promis
 - **Works with Claude Code's own memory.** Each session starts with the memory index for its project (also after a compaction), and what Claude's auto memory writes is collected into hippo as drafts. Claude's files then follow what you approve: rejected, edited and forgotten memories are updated there too.
 - **Memories come to the agent.** Give a memory `triggers` (a hostname, a path, a command) and hippo hands it to the agent when a tool call or your prompt matches, once per session, instead of hoping the agent thinks of looking. Only memories you approved are pushed.
 - **One memory for every project.** A session's index lists the memories of its project and the global ones; the rest stay one search away. A project says where a memory is listed, not who may read it: only `private` keeps a memory from agents.
-- **Any agent, no lock-in.** Claude, ChatGPT, local models: agents are replaceable clients over MCP. Claude Code, pi, the Antigravity CLI (`agy`) and OpenCode each connect with one command, index and triggers included.
+- **Any agent, no lock-in.** Claude, ChatGPT, local models: agents are replaceable clients over MCP. Claude Code, pi, the Antigravity CLI (`agy`), OpenCode and Codex each connect with one command, index and triggers included.
 - **One small binary** (plus `git`). No runtime, no dependency tree pulled at install time.
 
 ## Your key
@@ -49,6 +49,7 @@ There are plenty of memory tools for AI agents. hippo is built around one promis
 | `hippo connect pi [--no-pixel]` · `hippo disconnect pi` | User-scope MCP + `AGENTS.md` + memory index on startup/compaction + triggered memories + your hippo buddy below the editor + `/skill:hippo review`; fully reversible |
 | `hippo connect agy [--no-pixel]` · `hippo disconnect agy` | Antigravity CLI: one `hippo` plugin in `~/.gemini/config/plugins/` with MCP + rules + memory index at session start + triggered memories + `/hippo review`, and your hippo buddy below agy's status line (wraps yours; as of agy 1.5.26 it moves only when the agent's state changes, since agy has no refresh interval); fully reversible |
 | `hippo connect opencode [--no-pixel]` · `hippo disconnect opencode` | OpenCode: one `hippo` plugin in `~/.config/opencode/plugins/` that registers the MCP server and gives each session its instructions, memory index and triggered memories, your hippo buddy in the TUI footer, and `/hippo review`; fully reversible |
+| `hippo connect codex [--no-pixel]` · `hippo disconnect codex` | Codex CLI: MCP + a block in `~/.codex/AGENTS.md` + hooks in `~/.codex/hooks.json` (memory index at session start and after compaction, triggered memories) + `$hippo review` + your hippo buddy as a status line provider. Two things Codex asks of you once: trust the hooks in `/hooks`, and pick 🦛 hippo in `/statusline` |
 | `hippo connect --list` | which harnesses hippo can connect and whether each is connected (changes nothing; JSON with `--agent`) |
 | `hippo import claude-code [--dry-run]` | import Claude Code memories (re-runnable, read-only on the source) |
 | `hippo statusline [--wrap '<cmd>']` | `🦛 remembered prefers-rust 3s ago · ✓ backed up · 73 memories` |
