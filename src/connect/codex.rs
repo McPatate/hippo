@@ -108,6 +108,67 @@ fn remove_server(name: &str) -> String {
     }
 }
 
+const PROVIDER: &str =
+    r#"status_line_provider = { server = "hippo-statusline", tool = "statusline" }"#;
+
+fn provider_of(config: &str) -> Option<toml::Value> {
+    let config: toml::Table = toml::from_str(config).ok()?;
+    config.get("tui")?.get("status_line_provider").cloned()
+}
+
+/// Select the buddy as Codex's status line, the way `/statusline` saves it in `config.toml`.
+/// A line is added and nothing else is rewritten, so comments and layout stay. `None` when
+/// another provider is selected or the file is not in a shape this can edit safely: the user
+/// then picks it in `/statusline`.
+fn select_provider() -> Result<Option<&'static str>> {
+    let path = home().join("config.toml");
+    let current = std::fs::read_to_string(&path).unwrap_or_default();
+    match provider_of(&current) {
+        Some(p) if p.get("server").and_then(|s| s.as_str()) == Some(STATUSLINE) => {
+            return Ok(Some("already selected"));
+        }
+        Some(_) => return Ok(None),
+        None => {}
+    }
+    let mut lines: Vec<&str> = current.lines().collect();
+    let next = match lines.iter().position(|l| l.trim() == "[tui]") {
+        Some(i) => {
+            lines.insert(i + 1, PROVIDER);
+            format!("{}\n", lines.join("\n"))
+        }
+        None => format!("{}\n\n[tui]\n{PROVIDER}\n", current.trim_end()),
+    };
+    if provider_of(&next).is_none() {
+        return Ok(None);
+    }
+    crate::util::atomic_write(&path, next.trim_start().as_bytes())?;
+    Ok(Some("selected"))
+}
+
+fn unselect_provider() -> Result<()> {
+    let path = home().join("config.toml");
+    let current = std::fs::read_to_string(&path).unwrap_or_default();
+    if !current.lines().any(|l| l.trim() == PROVIDER) {
+        return Ok(());
+    }
+    let mut lines: Vec<&str> = current.lines().filter(|l| l.trim() != PROVIDER).collect();
+    // A `[tui]` table left with nothing in it was ours too.
+    if let Some(i) = lines.iter().position(|l| l.trim() == "[tui]") {
+        let rest = lines[i + 1..].iter().find(|l| !l.trim().is_empty());
+        if rest.is_none_or(|l| l.trim_start().starts_with('[')) {
+            lines.remove(i);
+            if i > 0 && lines[i - 1].trim().is_empty() {
+                lines.remove(i - 1);
+            }
+        }
+    }
+    let next = format!("{}\n", lines.join("\n").trim_end());
+    if toml::from_str::<toml::Table>(&next).is_ok() {
+        crate::util::atomic_write(&path, next.as_bytes())?;
+    }
+    Ok(())
+}
+
 pub fn connect(statusline: bool, pixel: bool) -> Result<HarnessReport> {
     if !available() {
         bail!(
@@ -135,9 +196,14 @@ pub fn connect(statusline: bool, pixel: bool) -> Result<HarnessReport> {
             &["statusline", "--codex"],
             pixel.then_some("HIPPO_PIXEL=1"),
         )?;
-        format!(
-            "{added}; pick it once in Codex: `/statusline` → Choose a status line provider → 🦛 hippo"
-        )
+        match select_provider()? {
+            Some(selected) => format!(
+                "{added}, {selected} as the status line (back to Codex's own: `/statusline`)"
+            ),
+            None => format!(
+                "{added}; pick it in Codex: `/statusline` → Choose a status line provider → 🦛 hippo"
+            ),
+        }
     } else {
         "untouched (--no-statusline)".into()
     };
@@ -158,6 +224,7 @@ pub fn disconnect() -> Result<HarnessReport> {
     } else {
         "untouched".into()
     };
+    unselect_provider()?;
     Ok(HarnessReport {
         mcp: remove_server("hippo"),
         instructions: super::remove_instruction_block(&home().join("AGENTS.md"), "codex", false)?,
@@ -245,13 +312,52 @@ pub fn ui_tree(ansi: &str) -> Value {
     json!({"type": "col", "props": {"gap": 0}, "children": lines})
 }
 
-fn footer(vault: &Path, pixel: bool) -> Value {
+/// Codex shows three footer rows and cuts the rest.
+const ROWS: usize = 3;
+
+/// What Codex's own status line shows by default (model and folder), which a provider replaces.
+fn theirs(state: &Value) -> Option<Vec<Value>> {
+    let thread = &state["thread"];
+    let model = thread["model"]["display_name"].as_str()?;
+    let model = match thread["model"]["reasoning_level"].as_str() {
+        Some(level) => format!("{model} {level}"),
+        None => model.to_string(),
+    };
+    let mut children =
+        vec![json!({"type": "text", "props": {"color": "status-model"}, "children": [model]})];
+    if let Some(cwd) = thread["workspace"]["cwd"].as_str() {
+        let cwd = crate::util::pretty_path(Path::new(cwd));
+        children.push(json!({"type": "text", "children": ["·"]}));
+        children
+            .push(json!({"type": "text", "props": {"color": "status-path"}, "children": [cwd]}));
+    }
+    Some(children)
+}
+
+fn footer(vault: &Path, pixel: bool, state: &Value) -> Value {
     let now = chrono::Utc::now();
-    match crate::statusline::snapshot(vault) {
+    let mut ours = match crate::statusline::snapshot(vault) {
         Some(s) if pixel => ui_tree(&crate::statusline::buddy(&s, true, now)),
         Some(s) => ui_tree(&crate::statusline::line(&s, true, now)),
-        None => json!("🦛 no vault · run `hippo init`"),
+        None => ui_tree("🦛 no vault · run `hippo init`"),
+    };
+    let (Some(theirs), Some(rows)) = (theirs(state), ours["children"].as_array_mut()) else {
+        return ours;
+    };
+    if rows.len() < ROWS {
+        rows.insert(
+            0,
+            json!({"type": "row", "props": {"gap": 1, "wrap": "nowrap"}, "children": theirs}),
+        );
+    } else if let Some(short) = rows[1]["children"].as_array_mut() {
+        // No row to spare next to the buddy: the model goes after its shortest line (a long
+        // row wraps and pushes the buddy out), and the folder is in Codex's header anyway.
+        short.push(
+            json!({"type": "text", "props": {"preserveWhitespace": true}, "children": ["  "]}),
+        );
+        short.push(theirs[0].clone());
     }
+    ours
 }
 
 /// Codex's status line provider protocol: MCP over stdio, one JSON message per line. Codex finds
@@ -293,7 +399,12 @@ pub fn serve_statusline(vault: &Path, pixel: bool) -> Result<()> {
                 "contents": [{
                     "uri": FOOTER,
                     "mimeType": "application/json",
-                    "text": footer(vault, pixel).to_string(),
+                    "text": footer(
+                        vault,
+                        pixel,
+                        &params["_meta"]["com.openai/codex-statusline-state"],
+                    )
+                    .to_string(),
                 }],
             })),
             other => Err(format!("unknown request: {other}")),
@@ -325,5 +436,11 @@ mod tests {
         assert_eq!(kids[2]["props"]["color"], "magenta");
         assert_eq!(kids[3]["children"][0], " napping");
         assert_eq!(ui_tree("a\nb")["children"].as_array().unwrap().len(), 2);
+
+        let state = json!({"thread": {"model": {"display_name": "GPT", "reasoning_level": "medium"}, "workspace": {"cwd": "/tmp/x"}}});
+        let row = theirs(&state).unwrap();
+        assert_eq!(row[0]["children"][0], "GPT medium");
+        assert_eq!(row[2]["children"][0], "/tmp/x");
+        assert!(theirs(&json!({})).is_none());
     }
 }

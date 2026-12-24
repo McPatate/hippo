@@ -59,6 +59,11 @@ exit 0
 "#;
     std::fs::write(home.join("hooks.json"), their_hooks).unwrap();
     std::fs::write(home.join("AGENTS.md"), "# Mine\n\nKeep this.\n").unwrap();
+    let their_config =
+        "# my model\nmodel = \"gpt\"\n\n[tui]\ntheme = \"dark\"\n\n[notice]\nseen = true\n";
+    std::fs::write(home.join("config.toml"), their_config).unwrap();
+    let provider =
+        "status_line_provider = { server = \"hippo-statusline\", tool = \"statusline\" }\n";
     // SAFETY: single-threaded test binary.
     unsafe {
         std::env::set_var("CODEX_HOME", &home);
@@ -74,8 +79,18 @@ exit 0
     let r = codex::connect(true, true).unwrap();
     assert!(r.mcp.starts_with("registered"), "{}", r.mcp);
     assert!(r.session_start.contains("/hooks"), "{}", r.session_start);
-    assert!(r.statusline.contains("/statusline"), "{}", r.statusline);
+    assert!(
+        r.statusline.contains("selected as the status line"),
+        "{}",
+        r.statusline
+    );
     assert!(codex::connected());
+    assert_eq!(
+        read(&home.join("config.toml")),
+        format!(
+            "# my model\nmodel = \"gpt\"\n\n[tui]\n{provider}theme = \"dark\"\n\n[notice]\nseen = true\n"
+        )
+    );
 
     assert!(read(&servers.join("hippo")).contains("args: mcp\n"));
     let line = read(&servers.join("hippo-statusline"));
@@ -109,7 +124,10 @@ exit 0
     assert_eq!(r.mcp, "already registered");
     assert_eq!(r.session_start, "already present");
     assert_eq!(r.skill, "already set");
-    assert!(r.statusline.starts_with("already registered"));
+    assert!(
+        r.statusline
+            .starts_with("already registered, already selected")
+    );
     assert_eq!(
         before,
         (
@@ -128,4 +146,28 @@ exit 0
     assert_eq!(read(&home.join("AGENTS.md")), "# Mine\n\nKeep this.\n");
     assert!(!home.join("skills/hippo").exists());
     assert_eq!(std::fs::read_dir(&servers).unwrap().count(), 0);
+    assert_eq!(read(&home.join("config.toml")), their_config);
+
+    // No `[tui]` table yet: one is added, and taken away again.
+    let bare = "model = \"gpt\"\n";
+    std::fs::write(home.join("config.toml"), bare).unwrap();
+    codex::connect(true, true).unwrap();
+    assert_eq!(
+        read(&home.join("config.toml")),
+        format!("{bare}\n[tui]\n{provider}")
+    );
+    codex::disconnect().unwrap();
+    assert_eq!(read(&home.join("config.toml")), bare);
+
+    // Somebody else's provider stays.
+    let theirs = "[tui]\nstatus_line_provider = { server = \"mine\", tool = \"footer\" }\n";
+    std::fs::write(home.join("config.toml"), theirs).unwrap();
+    let r = codex::connect(true, true).unwrap();
+    assert!(
+        r.statusline.contains("pick it in Codex"),
+        "{}",
+        r.statusline
+    );
+    codex::disconnect().unwrap();
+    assert_eq!(read(&home.join("config.toml")), theirs);
 }
