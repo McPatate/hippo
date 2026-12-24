@@ -156,6 +156,9 @@ enum Cmd {
         wrap: Option<String>,
         #[arg(long, hide = true, env = "HIPPO_PIXEL", value_parser = clap::builder::BoolishValueParser::new())]
         pixel: bool,
+        /// Serve the status line to Codex (an MCP status line provider on stdio)
+        #[arg(long, conflicts_with = "wrap")]
+        codex: bool,
     },
     /// Memory index for an agent's new or compacted session
     Context {
@@ -165,6 +168,9 @@ enum Cmd {
         /// Read and answer in agy's hook format
         #[arg(long, conflicts_with = "claude")]
         agy: bool,
+        /// Codex's hook (Claude Code's format, without the auto memory)
+        #[arg(long, conflicts_with_all = ["claude", "agy"])]
+        codex: bool,
     },
     /// Memories to push to an agent for what it is doing (a harness hook's JSON on stdin: a tool call or a prompt)
     Match {
@@ -174,6 +180,9 @@ enum Cmd {
         /// Read and answer in agy's hook format
         #[arg(long, conflicts_with = "claude")]
         agy: bool,
+        /// Answer in Codex's hook format (Claude Code's)
+        #[arg(long, conflicts_with_all = ["claude", "agy"])]
+        codex: bool,
         /// Try a command, path or prompt by hand: which memories would it bring up here?
         text: Option<String>,
     },
@@ -200,7 +209,7 @@ enum Cmd {
     },
     /// Update hippo to the latest release (prebuilt binary)
     Update,
-    /// Run the MCP server on stdio (Claude Code, pi, agy, OpenCode, ChatGPT desktop, Cursor…)
+    /// Run the MCP server on stdio (Claude Code, pi, agy, OpenCode, Codex, ChatGPT desktop, Cursor…)
     Mcp,
     /// Show backup storage usage (pruning: human-only, not implemented yet)
     Compact {
@@ -241,6 +250,15 @@ enum Harness {
     /// OpenCode (a `hippo` plugin: MCP + instructions + session context and triggered memories + status line; skill)
     Opencode {
         /// Don't add hippo to the TUI's footer
+        #[arg(long)]
+        no_statusline: bool,
+        /// One plain line in the footer, without the pixel hippo buddy
+        #[arg(long)]
+        no_pixel: bool,
+    },
+    /// Codex CLI (MCP + AGENTS.md + hooks: session context and triggered memories + skill; status line provider)
+    Codex {
+        /// Don't register the status line provider
         #[arg(long)]
         no_statusline: bool,
         /// One plain line in the footer, without the pixel hippo buddy
@@ -828,11 +846,29 @@ async fn cmd_init(
             opencode_connected = true;
         }
     }
+    let mut codex_connected = hippo::connect::codex::connected();
+    if hippo::connect::codex::available() {
+        if codex_connected {
+            out.say(format!("  {} codex already connected", green("✓")));
+        } else if (interactive || yes)
+            && ask("Connect codex? (memory tools, instructions, session context, status line)")?
+        {
+            let r = hippo::connect::codex::connect(true, true)?;
+            out.say(format!(
+                "  {} codex connected: hooks {} · skill {}",
+                green("✓"),
+                r.session_start,
+                r.skill
+            ));
+            codex_connected = true;
+        }
+    }
     let any_connected = connected.is_some()
         || hippo::connect::mcp_connected()
         || pi_connected
         || agy_connected
-        || opencode_connected;
+        || opencode_connected
+        || codex_connected;
     let mut imported = None;
     let from = hippo::import::default_claude_dir();
     if from.is_dir() {
@@ -862,7 +898,7 @@ async fn cmd_init(
         json!({
             "vault": path, "outcome": outcome, "key": kp, "key_created": key_created,
             "remote": vault.config.remote.as_ref().map(|r| r.display()), "first_backup": first_backup,
-            "claude": connected, "pi": pi_connected, "agy": agy_connected, "opencode": opencode_connected,
+            "claude": connected, "pi": pi_connected, "agy": agy_connected, "opencode": opencode_connected, "codex": codex_connected,
             "imported": imported.as_ref().map(|r| json!({"new": r.new, "updated": r.updated})),
         }),
         || {
@@ -870,7 +906,7 @@ async fn cmd_init(
             let next = if any_connected {
                 "Restart the connected agent to load hippo, then ask it to remember something."
             } else {
-                "Connect an agent: `hippo connect claude`, `pi`, `agy` or `opencode`"
+                "Connect an agent: `hippo connect claude`, `pi`, `agy`, `opencode` or `codex`"
             };
             // Fresh keys get the full warning above; otherwise a short nudge, every time.
             let nudge = if key_created { String::new() } else { format!("  🔑 {}\n", yellow(&format!("Don't forget to safekeep your key: {} (`hippo key`)", pretty_path(&kp)))) };
@@ -955,7 +991,13 @@ async fn run(cli: &Cli, out: &Out) -> Result<()> {
             out.done(status_json(&v, &s), || ui::status_text(&v, &s, ui::color()));
             Ok(())
         }
-        Cmd::Statusline { wrap, pixel } => {
+        Cmd::Statusline {
+            pixel, codex: true, ..
+        } => {
+            let p = vault_path(cli).unwrap_or_else(|_| config::default_vault_path());
+            hippo::connect::codex::serve_statusline(&p, *pixel)
+        }
+        Cmd::Statusline { wrap, pixel, .. } => {
             // Harnesses pass session JSON on stdin: drain it, and forward it to a wrapped command.
             let mut input = Vec::new();
             if !std::io::stdin().is_terminal() {
@@ -1000,7 +1042,7 @@ async fn run(cli: &Cli, out: &Out) -> Result<()> {
             }
             Ok(())
         }
-        Cmd::Context { claude, agy } => {
+        Cmd::Context { claude, agy, codex } => {
             // Hook input on stdin: the session's working folder. Never fail a session start.
             let mut input = Vec::new();
             if !std::io::stdin().is_terminal() {
@@ -1086,6 +1128,8 @@ async fn run(cli: &Cli, out: &Out) -> Result<()> {
             if pending > 0 {
                 let review = if hook["harness"] == "pi" {
                     "/skill:hippo review"
+                } else if *codex {
+                    "$hippo review"
                 } else {
                     "/hippo review"
                 };
@@ -1100,7 +1144,12 @@ async fn run(cli: &Cli, out: &Out) -> Result<()> {
             }
             Ok(())
         }
-        Cmd::Match { claude, agy, text } => {
+        Cmd::Match {
+            claude,
+            agy,
+            codex,
+            text,
+        } => {
             // Runs before every tool call: never fail one, and say nothing when nothing matches.
             let mut input = Vec::new();
             if text.is_none() && !std::io::stdin().is_terminal() {
@@ -1180,7 +1229,7 @@ async fn run(cli: &Cli, out: &Out) -> Result<()> {
             } else if *agy {
                 let held = held.map(|h| h + "\n\n").unwrap_or_default();
                 deliver(&format!("{held}{}", push.render()));
-            } else if *claude {
+            } else if *claude || *codex {
                 let event =
                     hook["hook_event_name"]
                         .as_str()
@@ -1204,6 +1253,7 @@ async fn run(cli: &Cli, out: &Out) -> Result<()> {
                 ("pi", hippo::connect::pi::mcp_connected()),
                 ("agy", hippo::connect::agy::connected()),
                 ("opencode", hippo::connect::opencode::connected()),
+                ("codex", hippo::connect::codex::connected()),
             ];
             out.done(
                 json!({"harnesses": harnesses.iter().map(|(h, c)| json!({"harness": h, "connected": c})).collect::<Vec<_>>()}),
@@ -1218,7 +1268,7 @@ async fn run(cli: &Cli, out: &Out) -> Result<()> {
         }
         Cmd::Connect { harness: None, .. } => {
             bail!(
-                "which harness?\n  → `hippo connect claude`, `pi`, `agy` or `opencode`; `hippo connect --list` shows their state"
+                "which harness?\n  → `hippo connect claude`, `pi`, `agy`, `opencode` or `codex`; `hippo connect --list` shows their state"
             )
         }
         Cmd::Connect {
@@ -1302,6 +1352,25 @@ async fn run(cli: &Cli, out: &Out) -> Result<()> {
         } => {
             let r = hippo::connect::opencode::disconnect()?;
             out.done(json!(r), || portable_disconnected("opencode", &r));
+            Ok(())
+        }
+        Cmd::Connect {
+            harness:
+                Some(Harness::Codex {
+                    no_statusline,
+                    no_pixel,
+                }),
+            ..
+        } => {
+            let r = hippo::connect::codex::connect(!*no_statusline, !*no_pixel)?;
+            out.done(json!(r), || portable_connected("codex", &r));
+            Ok(())
+        }
+        Cmd::Disconnect {
+            harness: Harness::Codex { .. },
+        } => {
+            let r = hippo::connect::codex::disconnect()?;
+            out.done(json!(r), || portable_disconnected("codex", &r));
             Ok(())
         }
         Cmd::Buddy { name, color } => {

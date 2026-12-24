@@ -363,10 +363,25 @@ fn a_matching_tool_call_gets_the_memory_once_per_session() {
         out["hookSpecificOutput"]["hookEventName"],
         "UserPromptSubmit"
     );
+    // Codex: Claude Code's payload, context added after the tool call, and its own tools skipped.
+    let after = |tool: &str| serde_json::json!({"cwd": tmp.path(), "session_id": "ffffffff-6", "hook_event_name": "PostToolUse", "tool_name": tool, "tool_input": {"command": "ssh pop-os uptime"}, "tool_response": "up 3 days"});
+    assert_eq!(run(&["match", "--codex"], after("mcp__hippo__recall")), "");
+    let out: serde_json::Value =
+        serde_json::from_str(&run(&["match", "--codex"], after("Bash"))).unwrap();
+    assert_eq!(out["hookSpecificOutput"]["hookEventName"], "PostToolUse");
+    assert!(
+        out["hookSpecificOutput"]["additionalContext"]
+            .as_str()
+            .unwrap()
+            .contains("laptop-access")
+    );
+    let start = serde_json::json!({"cwd": tmp.path(), "session_id": "ffffffff-6", "hook_event_name": "SessionStart", "source": "startup"});
+    assert!(run(&["context", "--codex"], start).contains("- laptop-access [reference]"));
+
     let log = std::fs::read_to_string(v.root.join(".hippo/log.jsonl")).unwrap();
     assert_eq!(
         log.lines().filter(|l| l.contains("\"pushed\":")).count(),
-        5,
+        6,
         "{log}"
     );
     assert!(

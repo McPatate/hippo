@@ -6,10 +6,11 @@
 //! timer (agy 1.5.26 only redraws when the agent's state changes). A new connector isn't done
 //! without them.
 //!
-//! Claude Code is here; the pi, agy and OpenCode connectors live in submodules and reuse the
+//! Claude Code is here; the pi, agy, OpenCode and Codex connectors live in submodules and reuse the
 //! same instructions and skill. Everything is reversible with `hippo disconnect <harness>`.
 
 pub mod agy;
+pub mod codex;
 pub mod opencode;
 pub mod pi;
 
@@ -32,6 +33,7 @@ pub(crate) fn instructions(harness: &str) -> String {
             "/hippo review",
         ),
         "agy" | "opencode" => ("", "/hippo review"),
+        "codex" => ("", "$hippo review"),
         _ => ("", "/skill:hippo review"),
     };
     format!(
@@ -260,34 +262,38 @@ const HOOKS: &[(&str, &str)] = &[
     ("UserPromptSubmit", "match --claude"),
 ];
 
-fn is_our_hook(h: &Value) -> bool {
-    let ours = |c: &str| c.contains("hippo") && HOOKS.iter().any(|(_, args)| c.ends_with(args));
+fn is_our_hook(h: &Value, ours: &[(&str, &str)]) -> bool {
+    let ours = |c: &str| c.contains("hippo") && ours.iter().any(|(_, args)| c.ends_with(args));
     h["hooks"]
         .as_array()
         .is_some_and(|hs| hs.iter().any(|c| c["command"].as_str().is_some_and(ours)))
 }
 
-/// Are hippo's hooks in Claude Code's settings? Read from the file: no `claude` process.
-pub fn claude_connected() -> bool {
-    load_settings().is_ok_and(|s| {
-        s["hooks"]["SessionStart"]
-            .as_array()
-            .is_some_and(|l| l.iter().any(is_our_hook))
-    })
+/// Does a settings object (Claude Code's `settings.json`, Codex's `hooks.json`) run `ours`?
+pub(crate) fn has_hooks(settings: &Value, ours: &[(&str, &str)]) -> bool {
+    settings["hooks"]["SessionStart"]
+        .as_array()
+        .is_some_and(|l| l.iter().any(|h| is_our_hook(h, ours)))
 }
 
-fn connect_hooks() -> Result<String> {
-    let mut settings = load_settings()?;
+/// Are hippo's hooks in Claude Code's settings? Read from the file: no `claude` process.
+pub fn claude_connected() -> bool {
+    load_settings().is_ok_and(|s| has_hooks(&s, HOOKS))
+}
+
+/// Add `ours` (event, hippo arguments) to a settings object, replacing an older binary's.
+/// False when they were all there already.
+pub(crate) fn add_hooks(settings: &mut Value, ours: &[(&str, &str)]) -> Result<bool> {
     let obj = settings
         .as_object_mut()
-        .context("settings.json is not a JSON object")?;
+        .context("the settings are not a JSON object")?;
     let hooks = obj
         .entry("hooks")
         .or_insert_with(|| json!({}))
         .as_object_mut()
         .context("hooks is not an object")?;
     let mut changed = false;
-    for (event, args) in HOOKS {
+    for (event, args) in ours {
         let list = hooks
             .entry(*event)
             .or_insert_with(|| json!([]))
@@ -298,14 +304,42 @@ fn connect_hooks() -> Result<String> {
         if *event != "SessionStart" {
             hook["timeout"] = json!(5);
         }
-        let ours = json!({"hooks": [hook]});
-        if !list.contains(&ours) {
-            list.retain(|h| !is_our_hook(h)); // an older binary path
-            list.push(ours);
+        let group = json!({"hooks": [hook]});
+        if !list.contains(&group) {
+            list.retain(|h| !is_our_hook(h, ours)); // an older binary path
+            list.push(group);
             changed = true;
         }
     }
-    if !changed {
+    Ok(changed)
+}
+
+/// Take `ours` out of a settings object. False when none was there.
+pub(crate) fn remove_hooks(settings: &mut Value, ours: &[(&str, &str)]) -> bool {
+    let Some(hooks) = settings.get_mut("hooks").and_then(Value::as_object_mut) else {
+        return false;
+    };
+    let mut changed = false;
+    for (event, _) in ours {
+        let Some(list) = hooks.get_mut(*event).and_then(Value::as_array_mut) else {
+            continue;
+        };
+        let before = list.len();
+        list.retain(|h| !is_our_hook(h, ours));
+        changed |= list.len() != before;
+        if list.is_empty() {
+            hooks.remove(*event);
+        }
+    }
+    if hooks.is_empty() {
+        settings.as_object_mut().unwrap().remove("hooks");
+    }
+    changed
+}
+
+fn connect_hooks() -> Result<String> {
+    let mut settings = load_settings()?;
+    if !add_hooks(&mut settings, HOOKS)? {
         return Ok("already present".into());
     }
     save_settings(&settings)?;
@@ -314,26 +348,8 @@ fn connect_hooks() -> Result<String> {
 
 fn disconnect_hooks() -> Result<String> {
     let mut settings = load_settings()?;
-    let Some(hooks) = settings.get_mut("hooks").and_then(Value::as_object_mut) else {
+    if !remove_hooks(&mut settings, HOOKS) {
         return Ok("untouched".into());
-    };
-    let mut changed = false;
-    for (event, _) in HOOKS {
-        let Some(list) = hooks.get_mut(*event).and_then(Value::as_array_mut) else {
-            continue;
-        };
-        let before = list.len();
-        list.retain(|h| !is_our_hook(h));
-        changed |= list.len() != before;
-        if list.is_empty() {
-            hooks.remove(*event);
-        }
-    }
-    if !changed {
-        return Ok("untouched".into());
-    }
-    if hooks.is_empty() {
-        settings.as_object_mut().unwrap().remove("hooks");
     }
     save_settings(&settings)?;
     Ok("removed".into())
